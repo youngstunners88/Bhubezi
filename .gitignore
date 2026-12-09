@@ -51,3 +51,7 @@ __pycache__/
 
 # Keep exports
 !bhubezi_export/
+
+# Python tooling
+.venv/
+.ruff_cache/
