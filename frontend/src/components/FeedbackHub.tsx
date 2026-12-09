@@ -11,10 +11,10 @@ interface Props {
   suggestions: Suggestion[];
   faqs: FAQ[];
   routes: RoutePath[];
-  onSubmitSuggestion: (suggestion: Partial<Suggestion>) => void;
-  onAnswerFAQ: (faqId: string, answer: string, priceUpdate?: { routeId: string; newPrice: number }) => void;
-  onSubmitQuestion?: (question: string, questionType: 'TEMPLATE' | 'CUSTOM', routeInfo?: { originId: string; destinationId: string }) => void;
-  onVerifyAnswer?: (faqId: string, isCorrect: boolean, corrections?: string, priceUpdate?: { routeId: string; newPrice: number }) => void;
+  onSubmitSuggestion: (content: string, type: Suggestion['type']) => Promise<boolean>;
+  onAnswerFAQ: (faqId: string, answer: string, priceUpdate?: { routeId: string; newPrice: number }) => Promise<boolean>;
+  onSubmitQuestion?: (question: string, routeInfo?: { originId: string; destinationId: string }) => Promise<boolean>;
+  onVerifyAnswer?: (faqId: string, corrections?: string, priceUpdate?: { routeId: string; newPrice: number }) => Promise<boolean>;
 }
 
 const FeedbackHub: React.FC<Props> = ({ user, isOpen, onClose, suggestions, faqs, routes, onSubmitSuggestion, onAnswerFAQ, onSubmitQuestion, onVerifyAnswer }) => {
@@ -44,18 +44,15 @@ const FeedbackHub: React.FC<Props> = ({ user, isOpen, onClose, suggestions, faqs
 
   if (!isOpen) return null;
 
-  const handleSubmitSuggestion = (e: React.FormEvent) => {
+  const handleSubmitSuggestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!suggestionText.trim()) return;
-    onSubmitSuggestion({
-      content: suggestionText,
-      type: suggestionType
-    });
+    if (!(await onSubmitSuggestion(suggestionText.trim(), suggestionType))) return;
     setSuggestionText('');
-    alert("Sharp! 50 Points awarded for your feedback. We're on it.");
+    alert("Sharp! Thanks for your feedback. We're on it.");
   };
 
-  const handleFAQSubmit = (e: React.FormEvent) => {
+  const handleFAQSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!faqAnswerText.trim() || !selectedFAQ) return;
     
@@ -63,7 +60,7 @@ const FeedbackHub: React.FC<Props> = ({ user, isOpen, onClose, suggestions, faqs
       ? { routeId: selectedRouteForPrice, newPrice: parseInt(priceUpdateValue) }
       : undefined;
     
-    onAnswerFAQ(selectedFAQ, faqAnswerText, priceUpdate);
+    if (!(await onAnswerFAQ(selectedFAQ, faqAnswerText.trim(), priceUpdate))) return;
     setFaqAnswerText('');
     setSelectedFAQ(null);
     setSelectedRouteForPrice('');
@@ -71,17 +68,17 @@ const FeedbackHub: React.FC<Props> = ({ user, isOpen, onClose, suggestions, faqs
     alert("Sharp! 25 Points awarded for answering!");
   };
 
-  const handleQuestionSubmit = (e: React.FormEvent) => {
+  const handleQuestionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (questionType === 'TEMPLATE') {
       if (!questionOrigin || !questionDestination) return;
       const originName = TAXI_RANKS.find(r => r.id === questionOrigin)?.name || questionOrigin;
       const destName = TAXI_RANKS.find(r => r.id === questionDestination)?.name || questionDestination;
       const questionText = `How much is the fare from ${originName} to ${destName}?`;
-      onSubmitQuestion?.(questionText, 'TEMPLATE', { originId: questionOrigin, destinationId: questionDestination });
+      if (!(await onSubmitQuestion?.(questionText, { originId: questionOrigin, destinationId: questionDestination }))) return;
     } else {
       if (!customQuestion.trim()) return;
-      onSubmitQuestion?.(customQuestion, 'CUSTOM');
+      if (!(await onSubmitQuestion?.(customQuestion.trim()))) return;
     }
     setCustomQuestion('');
     setQuestionOrigin('');
@@ -89,7 +86,7 @@ const FeedbackHub: React.FC<Props> = ({ user, isOpen, onClose, suggestions, faqs
     alert("Sharp! 15 Points awarded for asking a question!");
   };
 
-  const handleVerify = (e: React.FormEvent) => {
+  const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!verifyingFAQ) return;
     
@@ -98,12 +95,12 @@ const FeedbackHub: React.FC<Props> = ({ user, isOpen, onClose, suggestions, faqs
       : undefined;
     
     const isCorrect = !verificationCorrections.trim();
-    onVerifyAnswer?.(verifyingFAQ, isCorrect, verificationCorrections || undefined, priceUpdate);
+    if (!(await onVerifyAnswer?.(verifyingFAQ, verificationCorrections.trim() || undefined, priceUpdate))) return;
     setVerifyingFAQ(null);
     setVerificationCorrections('');
     setSelectedRouteForPrice('');
     setPriceUpdateValue('');
-    alert(isCorrect ? "Sharp! 50 Points for first verification!" : "Sharp! 10 Points for verification with corrections!");
+    alert(isCorrect ? "Sharp! Answer verified. Points are in your record." : "Sharp! Your correction is posted for others to verify.");
   };
 
   return (
@@ -113,7 +110,7 @@ const FeedbackHub: React.FC<Props> = ({ user, isOpen, onClose, suggestions, faqs
           <div className="bg-black text-yellow-400 p-1.5 rounded-lg font-black italic text-xl shadow-[3px_3px_0_0_rgba(0,0,0,1)]">B</div>
           <h2 className="text-2xl font-black tracking-tighter text-black uppercase italic">BHUBEZI BACKEND</h2>
         </div>
-        <button onClick={onClose} className="bg-white p-2 rounded-xl border-2 border-black shadow-[4px_4px_0_0_rgba(0,0,0,1)] active:scale-90"><X size={24}/></button>
+        <button onClick={onClose} aria-label="Close" className="bg-white p-2 rounded-xl border-2 border-black shadow-[4px_4px_0_0_rgba(0,0,0,1)] active:scale-90"><X size={24}/></button>
       </header>
       
       <div className="p-4 flex gap-2">
@@ -175,7 +172,7 @@ const FeedbackHub: React.FC<Props> = ({ user, isOpen, onClose, suggestions, faqs
                       <div>
                         <label className="text-[10px] font-black uppercase text-gray-400 tracking-widest block mb-2">FROM RANK</label>
                         <div className="flex overflow-x-auto gap-1 no-scrollbar pb-1">
-                          {categories.map(c => <button key={c} onClick={() => setQuestionOriginTab(c)} className={`flex-shrink-0 px-3 py-1.5 rounded-xl border-2 border-black text-[8px] font-black uppercase transition-all ${questionOriginTab === c ? 'bg-yellow-400 text-black shadow-[2px_2px_0_0_rgba(0,0,0,1)]' : 'bg-gray-50 text-gray-400'}`}>{c}</button>)}
+                          {categories.map(c => <button type="button" key={c} onClick={() => setQuestionOriginTab(c)} className={`flex-shrink-0 px-3 py-1.5 rounded-xl border-2 border-black text-[8px] font-black uppercase transition-all ${questionOriginTab === c ? 'bg-yellow-400 text-black shadow-[2px_2px_0_0_rgba(0,0,0,1)]' : 'bg-gray-50 text-gray-400'}`}>{c}</button>)}
                         </div>
                         <select value={questionOrigin} onChange={(e) => setQuestionOrigin(e.target.value)} className="w-full p-3 bg-gray-50 border-2 border-black rounded-xl font-black text-sm outline-none mt-2">
                           <option value="">Select origin rank...</option>
@@ -185,7 +182,7 @@ const FeedbackHub: React.FC<Props> = ({ user, isOpen, onClose, suggestions, faqs
                       <div>
                         <label className="text-[10px] font-black uppercase text-gray-400 tracking-widest block mb-2">TO RANK</label>
                         <div className="flex overflow-x-auto gap-1 no-scrollbar pb-1">
-                          {categories.map(c => <button key={c} onClick={() => setQuestionDestTab(c)} className={`flex-shrink-0 px-3 py-1.5 rounded-xl border-2 border-black text-[8px] font-black uppercase transition-all ${questionDestTab === c ? 'bg-blue-400 text-white shadow-[2px_2px_0_0_rgba(0,0,0,1)]' : 'bg-gray-50 text-gray-400'}`}>{c}</button>)}
+                          {categories.map(c => <button type="button" key={c} onClick={() => setQuestionDestTab(c)} className={`flex-shrink-0 px-3 py-1.5 rounded-xl border-2 border-black text-[8px] font-black uppercase transition-all ${questionDestTab === c ? 'bg-blue-400 text-white shadow-[2px_2px_0_0_rgba(0,0,0,1)]' : 'bg-gray-50 text-gray-400'}`}>{c}</button>)}
                         </div>
                         <select value={questionDestination} onChange={(e) => setQuestionDestination(e.target.value)} className="w-full p-3 bg-gray-50 border-2 border-black rounded-xl font-black text-sm outline-none mt-2">
                           <option value="">Select destination rank...</option>

@@ -93,3 +93,14 @@ async def test_leaderboard_orders_by_points(register, admin):
     await b.post("/api/suggestions", {"content": "More ranks in Tembisa please"})
     board = (await a.get("/api/snapshot")).json()["leaderboard"]
     assert board[0]["id"] == b.id and board[0]["points"] == 50
+    assert board[0]["averageRating"] is None and board[0]["reviewCount"] == 0
+
+
+async def test_leaderboard_shows_real_ratings(register):
+    passenger = await register(name="Rider")
+    marshal = await register("marshal", name="Rated Marshal")
+    assert (await passenger.post("/api/reviews", {"targetId": marshal.id, "rating": 4})).status_code == 201
+    board = (await passenger.get("/api/snapshot")).json()["leaderboard"]
+    entry = next(row for row in board if row["id"] == marshal.id)
+    assert entry["averageRating"] == 4.0 and entry["reviewCount"] == 1
+    assert "phone" not in entry

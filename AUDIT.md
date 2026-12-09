@@ -1,0 +1,189 @@
+# Bhubezi launch audit
+
+This ledger closes the two earlier audit files, `MISSION_CONTROL.md` (68 findings) and
+`BUG_REPORT.md` (31 findings). It lists every bug the handoff named, records the proof
+gathered so far, and lists what Vercel cannot do. Both audit files are deleted in the
+same change; this file replaces them.
+
+"Original" means the app in `app/` at commit `deff43b`.
+
+## 1. Proof status
+
+| Check | Result | Where |
+|---|---|---|
+| tsc (`tsc -b`, strict) | 0 errors | `frontend/` |
+| eslint (incl. react-hooks v7 rules) | 0 problems | `frontend/` |
+| ruff check + format | 0 errors | `backend/` |
+| npm audit | 0 vulnerabilities (any level) | `frontend/` |
+| pip-audit | No known vulnerabilities | `backend/requirements.txt` |
+| Lighthouse mobile, local build (onboarding screen) | Performance 92, Accessibility 100, Best practices 93 | served by an uncompressed static server; Vercel adds compression |
+| First contentful paint | Fixed. The original never recorded one: every screen faded in from `opacity: 0`, which Chrome does not count. Entrance animations now start at 0.01, which looks the same. | `src/index.css` |
+| Before/after screenshots at 375 px | Same look; see section 5 | `docs/screenshots/` |
+| pytest | **Not run in this session.** The suite needs a real MongoDB, and starting one was not allowed in the build container. Run it before merging (command below). | `backend/tests/` |
+| Playwright journeys (passenger, driver, marshal) at 375 px | Written. Their selectors pass a dry run against the local build with a mocked API. **The live run is pending** until the preview deployment exists. | `frontend/e2e/` |
+| Lighthouse on the live URL, all screens | **Pending:** needs the preview deployment | — |
+
+```bash
+cd backend && MONGODB_URI=<a test database> .venv/bin/pytest -q
+```
+
+```bash
+cd frontend && BHUBEZI_URL=https://<preview>.vercel.app npm run e2e
+```
+
+The journeys create real test accounts (random `06…` numbers named "E2E …"). Run them
+against the preview's database, not production.
+
+## 2. Bugs named in the handoff
+
+| Bug in the original | Now |
+|---|---|
+| Marshal `filteredMessages` was always `[]`; marshals saw no comms | Filters the real server messages by channel |
+| Marshal fare edits were never saved | `PUT /api/routes/{id}/fare` |
+| Ping destination was dropped | Sent and shown (rank or custom destination) |
+| Cancel ping and "I've arrived" never reached anyone | `DELETE` ping and the arrived call go to the server |
+| Traffic level was random every 8 s; ETA had a random `walkingSpeedCongruency` | Traffic comes from real TRAFFIC/POLICE alerts in the last 30 minutes (`lib/traffic.ts`); the ETA has no randomness |
+| Driver position was a simulated drive along the route | Real GPS (`watchPosition`), sent to the server at most every 15 s while on duty |
+| Driver alerts were sent twice (two channels) | One alert on the DRIVERS channel; every role sees alerts |
+| Leaderboard, marshals and other drivers were mock data | All come from `/api/snapshot`; ratings are real review averages ("NEW" when unrated) |
+| VerificationQueue existed but was never mounted | Marshals review new drivers; drivers vouch for new marshals |
+| Voice notes were never stored | Recorded at 32 kbps, posted (≤ 1 MB), played back with `<audio>` |
+| Taxi-wash photos were never stored | Front, back and side photos, downscaled, posted to `/api/driver/wash` |
+| Onboarding had no account | Phone + password registration, a SIGN IN path, and a real selfie upload (`profile-image`) |
+| Photos were uploaded full size | Downscaled on the phone to about 1024 px JPEG under 1 MB |
+| PWA icons were missing; the service worker cached API calls | Icons 72–512 px plus maskable; the service worker never caches `/api` or other sites |
+| `console.log` in production code | None left |
+
+Fixed as found along the way:
+- FeedbackHub category buttons submitted the form (they lacked `type="button"`).
+- The referral link pointed at a domain that does not exist; it now uses the site's own address.
+
+## 3. MISSION_CONTROL.md (68 findings)
+
+That file itemised only its seven critical alerts and its priority queue. The other
+findings were recorded as counts per category; the per-agent reports behind them were
+never committed (checked across the whole git history). So those are closed per
+category, against tools that would catch them now.
+
+### Critical alerts
+
+| ID | Finding | Status |
+|---|---|---|
+| C-001 | `Math.random()` IDs | **Closed.** The server makes every ID (MongoDB). The one `Math.random` left picks a Bible verse to display; it is not a security use. |
+| C-002 | `dangerouslySetInnerHTML` XSS risk | **Closed.** It was in the unused shadcn `ui/chart.tsx`, which is deleted. None left in `src/`. A CSP (`vercel.json`) blocks inline and third-party scripts too. |
+| C-003 | CORS allows all hosts | **Closed.** One origin on Vercel needs no CORS. `CORS_ORIGINS` is an explicit list, off by default. |
+| C-004 | Missing `useEffect` dependencies | **Closed.** eslint `react-hooks` (exhaustive-deps, refs, purity, set-state-in-effect) reports 0. |
+| C-005 | Memory leak in SocialFeed recording | **Closed.** Leaving the Tavern stops the recorder, its microphone and its timer. |
+| C-006 | Dashboards missing `React.memo` | **Won't fix, measured.** Dashboards, Tavern, Leaderboard, FeedbackHub and the map are lazy chunks; total blocking time is 10 ms. Memo would add complexity without a measured gain. |
+| C-007 | Inline functions in JSX props | **Won't fix, measured.** Same evidence as C-006. |
+
+### Priority queue
+
+| Item | Status |
+|---|---|
+| Math.random → crypto IDs | Closed (C-001) |
+| Fix CORS | Closed (C-003) |
+| React.memo | Won't fix, measured (C-006) |
+| useEffect deps | Closed (C-004) |
+| SocialFeed cleanup | Closed (C-005) |
+| Remove console.log | Closed |
+| package.json name | Closed (`bhubezi-frontend`) |
+
+### Categories
+
+| Category (count) | How it is closed |
+|---|---|
+| Security (13) | Server-side auth on every endpoint that changes data; bcrypt passwords; signed tokens with expiry; rate limits; moderation on the server; CSP, HSTS, X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy and COOP headers; no secrets in the repo; npm audit and pip-audit clean. |
+| Bugs (31) | See section 4; it is the same 31. |
+| Performance (11) | Lazy chunks for every screen and the map; Leaflet from npm instead of unpkg; Google Fonts removed (they never rendered); ETag snapshot polling that pauses in hidden tabs; downscaled uploads. |
+| Code quality (17) | 53 unused shadcn/ui files and their packages removed; TypeScript strict; eslint 0; ruff 0; one API client (`lib/api.ts`). |
+| Documentation (15) | README rewritten for FastAPI + Vercel; `memory/PRD.md` updated; this ledger. |
+
+## 4. BUG_REPORT.md (31 findings)
+
+| ID | Status |
+|---|---|
+| BUG-001 streak effect stale state | Closed: the streak is computed on the server at check-in |
+| BUG-002 suspension effect deps | Closed: the modal is driven by `user.suspensionEndDate` from the server |
+| BUG-003 stale `faqs` in verify | Closed: verification is a server call |
+| BUG-004 `onConfirmPickup` unused | Closed: pickup and arrival are confirmed by the passenger, on the server |
+| BUG-005 streak reads stale `user` | Closed (as BUG-001) |
+| BUG-006 recording interval leak | Closed (C-005) |
+| BUG-007 no geolocation guard | Closed: every caller checks `navigator.geolocation` first |
+| POT-001 location button race | Closed: one GPS request at a time |
+| POT-002 `defaultValue` fare input | Closed: the input is keyed to the saved fare, so it shows the server value after a change |
+| POT-003 localStorage may throw | Closed: the offline queue that read it is removed; cached reference data is read in `try` |
+| POT-004 traffic timer | Not a bug (the report says so); the random timer is gone anyway |
+| POT-005 index keys in Leaderboard | Closed: data lists key by ID; the static tips list keeps index keys, which is correct for a fixed list |
+| POT-006 array spread | Not a bug (the report says so) |
+| POT-007 permission listener never removed | Closed: removed on unmount |
+| LOGIC-001 `setPosts([... posts])` | Closed: posts come from the server |
+| LOGIC-002 tutorial with empty steps | Won't fix: the steps are a fixed, non-empty list |
+| LOGIC-003 float ETA | Closed: the result is rounded and the random divisor is gone |
+| LOGIC-004 `onConfirmPickup` | Closed (BUG-004) |
+| LOGIC-005 ping filter always true | Closed: every waiting passenger stays visible (no ping may be hidden); pings at the driver's rank come first |
+| LOGIC-006 `==` in carousel | Closed: the file is deleted |
+| LOGIC-007 suspension hours wrong | Closed: whole hours left, split into days and the remaining hours |
+| EDGE-001 path with < 2 points | Closed: the simulated drive is gone |
+| EDGE-002 review ID collision | Closed: the server makes review IDs |
+| EDGE-003 `getRankName` undefined | Closed: `rankLabel` always returns a string |
+| EDGE-004 division by zero | Closed: the divisor is gone |
+| EDGE-005 points overflow | Closed: points are server integers with fixed awards |
+| EDGE-006 localStorage unavailable | Closed: the app works without it (the token is then kept for the session only) |
+| EDGE-007 geolocation denial | Closed: every caller has an error path with a message |
+| EDGE-008 reduce on empty ranks | Won't fix: `TAXI_RANKS` is a fixed, non-empty list |
+| EDGE-009 MediaRecorder missing | Closed: checked before recording, with a message |
+| EDGE-010 FileReader errors | Closed: `downscaleImage` rejects on a bad file and the user is told |
+
+Recommendations in that report: strict TypeScript (on), exhaustive-deps (on), StrictMode
+(on), an error boundary (added: `ErrorBoundary.tsx`, which also covers a stale chunk
+after a deploy), a lazy-loaded map (done).
+
+## 5. The design invariant
+
+Screens were captured at 375 × 812 from both builds, with the same data, and compared
+pixel by pixel (2 % fuzz). The images in `docs/screenshots/` are before | after | diff.
+
+| Screen | Pixels changed | Why |
+|---|---|---|
+| Feedback hub | 0 | — |
+| Passenger, Driver, Tavern | 213 (0.07 %) | The header's role-switch icon is now Sign out |
+| Marshal | 463 (0.15 %) | Same header icon, plus small differences in the data shown |
+| Leaderboard | 2,821 (0.9 %) | "WEEKLY SPOTLIGHT" became "SPOTLIGHT", and titles come from real points; the data is not weekly |
+| Onboarding step 1 | 31 % | Same styling; the required SIGN IN button makes the centred column taller, so everything sits about 40 px higher |
+| Onboarding step 2 | 27 % | Same styling; the required PHONE and PASSWORD fields |
+
+No colour, font, radius, border or shadow was changed.
+
+## 6. What Vercel cannot do (limits)
+
+These are real limits. None of them is hidden behind fake data.
+
+1. **Rate limits are per instance.** The limiter is in memory. Vercel runs several
+   instances, so a client can get a few times the limit. A shared store (e.g. Upstash
+   Redis) would make it global.
+2. **No push or live sockets.** Vercel functions cannot hold WebSockets. The app polls
+   `/api/snapshot` every 5 s (304 when nothing changed) and stops while the tab is hidden.
+3. **Photos and voice notes live in MongoDB** as data URLs under 1 MB each. That is
+   fine at launch, but object storage (Vercel Blob) is the step up when volume grows.
+4. **Taxi photos from onboarding are not stored.** The front and side photos a driver
+   takes at sign-up have no backend endpoint; the original only kept them in memory.
+   Taxi-wash photos *are* stored. This needs an owner decision.
+5. **Referral sign-up points are not tracked.** The original showed "+50 per sign-up",
+   but nothing counted sign-ups. The share link works; the reward does not exist yet.
+6. **Offline is read-only.** The service worker serves the app shell and the last
+   reference data (ranks, routes, fares). Actions are not queued offline. The original's
+   queue only stored them in the browser and never sent them anywhere.
+7. **Cold starts.** The first API call after a quiet spell takes longer while the Python
+   function starts.
+8. **Function time limit.** Each API call must finish within 15 s (`maxDuration`).
+
+## 7. For the owner
+
+1. Set `MONGODB_URI`, `JWT_SECRET` (32+ random bytes) and `ADMIN_PHONES` in the Vercel
+   project settings. Never in chat, never in git.
+2. Run pytest against a test database (command above).
+3. Deploy a preview: `vercel` (not `--prod`).
+4. Run the Playwright journeys (command above) and Lighthouse mobile against the preview URL.
+5. Decide on limits 4 and 5.
+6. Promote to production.

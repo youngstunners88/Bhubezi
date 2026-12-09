@@ -1,512 +1,308 @@
-import React, { useState, useEffect } from 'react';
-import type { UserProfile, ActivePing, RoutePath, RankStatus, DriverStatus, ChatMessage, SocialPost, Suggestion, FAQ, LogEntry, UserRoleType, Review, MarshalInfo } from './types';
-import { UserRole, OnboardingStatus } from './types';
-import { TAXI_RANKS, INITIAL_ROUTES, POINT_VALUES, BIBLE_VERSES } from './constants';
-import DriverDashboard from './components/DriverDashboard';
-import PassengerDashboard from './components/PassengerDashboard';
-import SocialFeed from './components/SocialFeed';
-import Leaderboard from './components/Leaderboard';
-import MarshalDashboard from './components/MarshalDashboard';
+import React, { Suspense, lazy, useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import type { ChatMessage, QueueCapacity, UserRoleType } from './types';
+import { UserRole } from './types';
+import { TAXI_RANKS, BIBLE_VERSES } from './constants';
+import type { PingRequest } from './components/PassengerDashboard';
 import OnboardingFlow from './components/Onboarding/OnboardingFlow';
-import FeedbackHub from './components/FeedbackHub';
 import SuspensionModal from './components/SuspensionModal';
 import GeoTrackingModal from './components/GeoTrackingModal';
-import { MapPin, MessageSquare, Trophy, SwitchCamera, ShieldAlert, Sparkles, X, History, HelpCircle } from 'lucide-react';
-import { useContentModeration } from './hooks/useContentModeration';
-import { useOfflineStorage } from './hooks/useOfflineStorage';
+
+// Each role only downloads its own dashboard; the Tavern, Ranks and the hub load when opened.
+const DriverDashboard = lazy(() => import('./components/DriverDashboard'));
+const PassengerDashboard = lazy(() => import('./components/PassengerDashboard'));
+const MarshalDashboard = lazy(() => import('./components/MarshalDashboard'));
+const SocialFeed = lazy(() => import('./components/SocialFeed'));
+const Leaderboard = lazy(() => import('./components/Leaderboard'));
+const FeedbackHub = lazy(() => import('./components/FeedbackHub'));
+import { MapPin, MessageSquare, Trophy, LogOut, ShieldAlert, Sparkles, X, History, HelpCircle } from 'lucide-react';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useGeolocation } from './hooks/useGeolocation';
+import { useSnapshot } from './hooks/useSnapshot';
+import { api, ApiError, clearToken, getToken, setToken, SIGNED_OUT_EVENT, type ApiPing, type ApiPost, type ApiToken } from './lib/api';
+import {
+  gpsToMap,
+  toFaq,
+  toLeaderboard,
+  toMarshal,
+  toMessage,
+  toOtherDrivers,
+  toPending,
+  toPing,
+  toPost,
+  toRankStatuses,
+  toRoute,
+  toSuggestion,
+  toUser,
+} from './lib/mappers';
+import { downscaleImage } from './lib/media';
+
+const POSITION_INTERVAL_MS = 15000;
+const rankName = (id: string) => TAXI_RANKS.find(r => r.id === id)?.name || id;
 
 const App: React.FC = () => {
-  const [isOnboarded, setIsOnboarded] = useState(false);
-  const [role, setRole] = useState<UserRoleType>(UserRole.PASSENGER);
+  const [token, setTokenState] = useState<string | null>(() => getToken());
   const [errorFlash, setErrorFlash] = useState(false);
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [showTutorial, setShowTutorial] = useState(false);
-  const [showSuspensionModal, setShowSuspensionModal] = useState(false);
+  const [dismissedSuspension, setDismissedSuspension] = useState<number | null>(null);
   const [showGeoModal, setShowGeoModal] = useState(false);
-  
-  const { moderateContent, getSuspensionEndDate } = useContentModeration();
-  const { isOnline, pendingCount, queueAction, saveOfflineData } = useOfflineStorage();
-  const { startTracking, stopTracking, isTracking } = useGeolocation();
-
-  const [user, setUser] = useState<UserProfile>({
-    id: 'user_' + Math.random().toString(36).substr(2, 5),
-    name: '',
-    role: UserRole.PASSENGER,
-    points: 0,
-    rankTitle: 'New Scout',
-    isVerified: false,
-    warningCount: 0,
-    isBanned: false,
-    onboardingStatus: OnboardingStatus.NOT_STARTED,
-    approvingDrivers: [],
-    onboardingDate: Date.now(),
-    tripsCompleted: 0,
-    averageRating: 5.0,
-    monthlyLogs: [],
-    currentStreak: 0,
-    lastActiveDate: '',
-    geoTrackingEnabled: false
-  });
-
-  const [activeTab, setActiveTab] = useState<'home' | 'social' | 'leaderboard' | 'security'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'social' | 'leaderboard'>('home');
   const [showFeedbackHub, setShowFeedbackHub] = useState(false);
-  const [routes, setRoutes] = useState<RoutePath[]>(INITIAL_ROUTES);
-  const [activePings, setActivePings] = useState<ActivePing[]>([]);
-  const [globalDriverStatus, setGlobalDriverStatus] = useState<DriverStatus | null>(null);
-  const [otherDriversOnRoute] = useState<{ id: string; name: string; coords: {x: number, y: number} }[]>([
-    { id: 'driver_1', name: 'Baba Joe', coords: { x: 30, y: 45 } },
-    { id: 'driver_2', name: 'Sis Thuli', coords: { x: 55, y: 60 } },
-    { id: 'driver_3', name: 'Malume John', coords: { x: 70, y: 35 } },
-  ]);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [rankStatuses, setRankStatuses] = useState<Record<string, RankStatus>>({});
-  const [, setReviews] = useState<Review[]>([]);
-  
-  // Mock marshals for demo
-  const [marshals] = useState<MarshalInfo[]>([
-    { id: 'marshal_1', name: 'Baba Joe', rankId: 'bree', rankName: 'Bree Street', rating: 4.8, isOnline: true },
-    { id: 'marshal_2', name: 'Sis Thuli', rankId: 'bree', rankName: 'Bree Street', rating: 4.9, isOnline: true },
-    { id: 'marshal_3', name: 'Malume John', rankId: 'noord', rankName: 'Noord Street', rating: 4.7, isOnline: true },
-    { id: 'marshal_4', name: 'Bra Peter', rankId: 'park', rankName: 'Park Station', rating: 4.6, isOnline: false },
-  ]);
-  
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([
-    { id: '1', userId: 'system', userName: 'Bhubezi Bot', content: 'We need a dark mode for night trips!', type: 'IMPROVE', timestamp: Date.now() }
-  ]);
-  
-  const [faqs, setFaqs] = useState<FAQ[]>([
-    { id: '1', question: 'How much is the fare from Bree to Bara?', timestamp: Date.now(), verifiedBy: [], verificationCount: 0 },
-    { id: '2', question: 'Where is the best rank for Soweto taxis?', answer: 'Noord is best for Soweto, boss. Always moving.', answeredBy: 'Baba Joe', timestamp: Date.now(), verifiedBy: [], verificationCount: 0 }
-  ]);
-  
-  const [posts, setPosts] = useState<SocialPost[]>([
-    {
-      id: '1',
-      author: 'JoziKing',
-      authorId: 'u_jk',
-      content: 'Bree Rank is moving sharp today! No queues for Bara.',
-      isAnonymous: false,
-      timestamp: Date.now() - 1800000,
-      likes: 24,
-      likedBy: [],
-      replies: [{ id: 'r1', author: 'Bhubezi Bot', authorId: 'bot', content: 'Sharp! Keep it moving, Boss.', timestamp: Date.now() - 1500000 }]
-    }
-  ]);
-  
-  const [_marshalsPendingApproval, setMarshalsPendingApproval] = useState<UserProfile[]>([]);
+  const [randomVerse] = useState(() => BIBLE_VERSES[Math.floor(Math.random() * BIBLE_VERSES.length)]);
 
-  // Save offline data when routes change
+  const isOnline = useOnlineStatus();
+  const { startTracking, stopTracking, isTracking, appCoords } = useGeolocation();
+  const { snapshot, error: syncError, refresh, patch } = useSnapshot(token);
+
+  const me = snapshot?.me ?? null;
+  const user = useMemo(() => (me ? toUser(me) : null), [me]);
+  const viewerId = me?.id ?? '';
+
+  const routes = useMemo(() => (snapshot?.routes ?? []).map(toRoute), [snapshot?.routes]);
+  const rankStatuses = useMemo(() => toRankStatuses(snapshot?.rankStatuses ?? []), [snapshot?.rankStatuses]);
+  const activePings = useMemo(() => (snapshot?.pings ?? []).map(toPing), [snapshot?.pings]);
+  const posts = useMemo(() => (snapshot?.posts ?? []).map(p => toPost(p, viewerId)), [snapshot?.posts, viewerId]);
+  const faqs = useMemo(() => (snapshot?.faqs ?? []).map(toFaq), [snapshot?.faqs]);
+  const suggestions = useMemo(() => (snapshot?.suggestions ?? []).map(toSuggestion), [snapshot?.suggestions]);
+  const chatMessages = useMemo(() => (snapshot?.messages ?? []).map(toMessage), [snapshot?.messages]);
+  const marshals = useMemo(() => (snapshot?.marshals ?? []).map(m => toMarshal(m, rankName)), [snapshot?.marshals]);
+  const otherDriversOnRoute = useMemo(() => toOtherDrivers(snapshot?.activeDrivers ?? [], viewerId), [snapshot?.activeDrivers, viewerId]);
+  const leaderboard = useMemo(() => toLeaderboard(snapshot?.leaderboard ?? []), [snapshot?.leaderboard]);
+  const pendingDrivers = useMemo(() => (snapshot?.pendingDrivers ?? []).map(toPending), [snapshot?.pendingDrivers]);
+  const pendingMarshals = useMemo(() => (snapshot?.pendingMarshals ?? []).map(toPending), [snapshot?.pendingMarshals]);
+
+  const signOut = useCallback(() => {
+    clearToken();
+    setTokenState(null);
+    setActiveTab('home');
+    setShowFeedbackHub(false);
+    setShowStatsModal(false);
+    stopTracking();
+  }, [stopTracking]);
+
+  // Any request answered 401 (expired or revoked session) brings the user back to sign-in.
   useEffect(() => {
-    saveOfflineData({ routes, ranks: TAXI_RANKS, lastSync: Date.now() });
-  }, [routes, saveOfflineData]);
+    window.addEventListener(SIGNED_OUT_EVENT, signOut);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, signOut);
+  }, [signOut]);
 
-  // Streak Logic
+  // Daily check-in once per sign-in: the server keeps the streak and awards the bonus.
   useEffect(() => {
-    if (isOnboarded) {
-      const today = new Date().toISOString().split('T')[0];
-      const lastActive = user.lastActiveDate;
-      if (lastActive !== today) {
-        let newStreak = 1;
-        const yesterday = new Date();
-        yesterday.setDate(yesterday.getDate() - 1);
-        const yesterdayStr = yesterday.toISOString().split('T')[0];
-        if (lastActive === yesterdayStr) {
-          newStreak = (user.currentStreak || 0) + 1;
-        }
-        setUser(prev => ({
-          ...prev,
-          currentStreak: newStreak,
-          lastActiveDate: today
-        }));
-        if (newStreak >= 3) {
-          const bonus = (newStreak - 2) * POINT_VALUES.DAILY_STREAK_BONUS;
-          addLog(`Daily Streak Bonus (${newStreak} Days!)`, bonus);
-        }
-      }
-    }
-  }, [isOnboarded]);
+    if (!token) return;
+    api('/api/auth/checkin', { method: 'POST' })
+      .then(() => refresh())
+      .catch(() => undefined);
+  }, [token, refresh]);
 
-  // Check if user is suspended
-  useEffect(() => {
-    if (user.suspensionEndDate && user.suspensionEndDate > Date.now()) {
-      setShowSuspensionModal(true);
-    }
-  }, [user.suspensionEndDate]);
-
-  const triggerError = (msg: string) => {
+  const triggerError = useCallback((msg: string) => {
     setErrorFlash(true);
     alert(msg);
     setTimeout(() => setErrorFlash(false), 600);
-  };
+  }, []);
 
-  const addLog = (action: string, points: number) => {
-    const entry: LogEntry = {
-      id: Math.random().toString(36).substr(2, 9),
-      action,
-      timestamp: Date.now(),
-      pointsEarned: points
-    };
-    setUser(prev => ({
-      ...prev,
-      points: prev.points + points,
-      monthlyLogs: [entry, ...(prev.monthlyLogs || [])].slice(0, 50)
-    }));
-  };
-
-  const addPoints = (amount: number) => {
-    let finalAmount = amount;
-    if (user.currentStreak && user.currentStreak >= 3) {
-      const streakBonus = (user.currentStreak - 2) * POINT_VALUES.DAILY_STREAK_BONUS;
-      finalAmount += streakBonus;
-    }
-    addLog('Activity Points', finalAmount);
-  };
-
-  const handleUpdateRoute = (updatedRoute: RoutePath) => {
-    setRoutes(prev => prev.map(r => r.id === updatedRoute.id ? updatedRoute : r));
-  };
-
-  const handleOnboardingComplete = (onboardedUser: Partial<UserProfile>) => {
-    const newUser = {
-      ...user,
-      ...onboardedUser,
-      id: 'user_' + Math.random().toString(36).substr(2, 5),
-      isVerified: onboardedUser.role === UserRole.DRIVER,
-      onboardingStatus: onboardedUser.onboardingStatus!,
-      role: onboardedUser.role!,
-      onboardingDate: Date.now(),
-      approvingDrivers: [],
-      tripsCompleted: 0,
-      averageRating: 5.0,
-      monthlyLogs: [{ id: 'init', action: 'Account Verified in Jozi Network', timestamp: Date.now(), pointsEarned: 0 }],
-      currentStreak: 1,
-      lastActiveDate: new Date().toISOString().split('T')[0]
-    };
-    setUser(newUser);
-    setRole(onboardedUser.role!);
-    setIsOnboarded(true);
-    setShowTutorial(true);
-    if (onboardedUser.role === UserRole.MARSHAL) {
-      setMarshalsPendingApproval(prev => [...prev, newUser]);
-    }
-  };
-
-  const incrementTrips = () => {
-    setUser(prev => ({ ...prev, tripsCompleted: (prev.tripsCompleted || 0) + 1 }));
-    addPoints(20);
-  };
-
-  const handleApproveMarshal = (marshalId: string) => {
-    setMarshalsPendingApproval(prev => prev.map(m => {
-      if (m.id === marshalId && !m.approvingDrivers?.includes(user.id)) {
-        const drivers = [...(m.approvingDrivers || []), user.id];
-        if (drivers.length <= 3) {
-          addPoints(POINT_VALUES.MARSHAL_APPROVE_LEGIT);
-        }
-        return { ...m, approvingDrivers: drivers };
+  /** Run a change on the server, then refresh the snapshot. Errors are shown to the user. */
+  const run = useCallback(
+    async <T,>(action: () => Promise<T>): Promise<T | null> => {
+      try {
+        const result = await action();
+        void refresh();
+        return result;
+      } catch (error) {
+        triggerError(error instanceof ApiError ? error.message : 'Something went wrong. Try again.');
+        void refresh();
+        return null;
       }
-      return m;
-    }));
-    alert("Marshal Approved! You helped keep the rank safe.");
+    },
+    [refresh, triggerError],
+  );
+
+  // Points are awarded by the server only; the UI just shows them (from me.points).
+  const addPoints = useCallback(() => undefined, []);
+
+  // ---------- Real GPS, only while the user has tracking switched on ----------
+  const latestRef = useRef<{ role?: UserRoleType; onDuty?: boolean; lastSent: number }>({ lastSent: 0 });
+  useEffect(() => {
+    latestRef.current.role = user?.role;
+    latestRef.current.onDuty = user?.onDuty;
+  }, [user?.role, user?.onDuty]);
+
+  const handlePositionUpdate = useCallback((pos: { latitude: number; longitude: number }) => {
+    const latest = latestRef.current;
+    if (latest.role !== UserRole.DRIVER || !latest.onDuty) return;
+    const now = Date.now();
+    if (now - latest.lastSent < POSITION_INTERVAL_MS) return;
+    latest.lastSent = now;
+    api('/api/driver/status', { method: 'PUT', body: { position: gpsToMap(pos.latitude, pos.longitude) } }).catch(() => undefined);
+  }, []);
+
+  const handleEnableGeoTracking = () => {
+    if (startTracking(handlePositionUpdate)) setShowGeoModal(false);
+    else triggerError('This phone cannot share its location.');
   };
 
-  const handleUploadWash = (photos: { front: string, back: string, side: string }) => {
-    const washPost: SocialPost = {
-      id: 'wash_' + Date.now(),
-      author: user.name,
-      authorId: user.id,
-      content: "Just finished washing my traansie! Keeping it clean for the passengers.",
-      isAnonymous: false,
-      timestamp: Date.now(),
-      likes: 0,
-      likedBy: [],
-      replies: [],
-      type: 'TAXI_WASH',
-      washPhotos: photos
+  // ---------- Sign-in ----------
+  const handleAuthenticated = (response: ApiToken, isNewAccount: boolean) => {
+    setToken(response.accessToken);
+    patch(current => ({ ...current, me: response.user }));
+    setTokenState(response.accessToken);
+    setActiveTab('home');
+    if (isNewAccount) setShowTutorial(true);
+  };
+
+  // ---------- Passenger ----------
+  const handleAddPing = async (request: PingRequest) => {
+    const ping = await run(() => api<ApiPing>('/api/pings', { method: 'POST', body: request }));
+    if (ping) patch(current => ({ ...current, pings: [ping, ...current.pings.filter(p => p.id !== ping.id)] }));
+    return ping ? toPing(ping) : null;
+  };
+
+  const handleCancelPing = async (pingId: string) => {
+    const ok = await run(() => api(`/api/pings/${pingId}/cancel`, { method: 'POST' }));
+    if (ok) patch(current => ({ ...current, pings: current.pings.filter(p => p.id !== pingId) }));
+    return ok !== null;
+  };
+
+  const handleConfirmPickup = async (pingId: string) => {
+    const ping = await run(() => api<ApiPing>(`/api/pings/${pingId}/confirm`, { method: 'POST' }));
+    if (ping) patch(current => ({ ...current, pings: current.pings.filter(p => p.id !== pingId) }));
+    return ping !== null;
+  };
+
+  const handleConfirmDelivery = async (pingId: string) =>
+    (await run(() => api(`/api/pings/${pingId}/arrived`, { method: 'POST' }))) !== null;
+
+  const handleSubmitReview = async (targetId: string, rating: number, comment: string) =>
+    (await run(() => api('/api/reviews', { method: 'POST', body: { targetId, rating, comment } }))) !== null;
+
+  // ---------- Driver ----------
+  const handleAcceptPing = async (pingId: string, price?: number) => {
+    const ping = await run(() => api<ApiPing>(`/api/pings/${pingId}/accept`, { method: 'POST', body: price ? { price } : {} }));
+    if (ping) patch(current => ({ ...current, pings: current.pings.map(p => (p.id === ping.id ? ping : p)) }));
+    return ping !== null;
+  };
+
+  const handleDriverStatus = async (body: Record<string, unknown>) =>
+    (await run(() => api('/api/driver/status', { method: 'PUT', body }))) !== null;
+
+  const handleUploadWash = async (photos: { front: string; back: string; side: string }) =>
+    (await run(() => api<ApiPost>('/api/posts', { method: 'POST', body: { washPhotos: photos } }))) !== null;
+
+  const handleSelfie = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const image = await downscaleImage(file);
+      if (await run(() => api('/api/auth/profile-image', { method: 'PUT', body: { image } }))) {
+        alert('Selfie sent. A marshal will verify you soon.');
+      }
+    } catch (error) {
+      triggerError((error as Error).message);
+    }
+  };
+
+  const handleVouchMarshal = async (marshalId: string) => {
+    const result = await run(() => api<{ message: string }>(`/api/verification/marshals/${marshalId}/vouch`, { method: 'POST' }));
+    if (result) alert(result.message);
+  };
+
+  // ---------- Marshal ----------
+  const handleUpdateRankStatus = async (rankId: string, capacity: QueueCapacity, loadEstimate: number) =>
+    (await run(() => api(`/api/rank-status/${rankId}`, { method: 'PUT', body: { capacity, loadEstimate } }))) !== null;
+
+  const handleReviewDriver = async (driverId: string, decision: 'approve' | 'reject') => {
+    const result = await run(() =>
+      api<{ message: string }>(`/api/verification/drivers/${driverId}/review`, { method: 'POST', body: { decision } }),
+    );
+    if (result) alert(result.message);
+  };
+
+  // ---------- Shared ----------
+  const handleUpdateFare = async (routeId: string, fare: number) =>
+    (await run(() => api(`/api/routes/${routeId}/fare`, { method: 'PUT', body: { fare } }))) !== null;
+
+  const handleSendMessage = async (
+    content: string,
+    routeId?: string,
+    isAlert: boolean = false,
+    alertType: ChatMessage['alertType'] = 'GENERAL',
+    channel: ChatMessage['channel'] = 'PASSENGERS',
+    rankTag?: string,
+  ) => {
+    const body = {
+      content,
+      channel: channel.toLowerCase(),
+      routeId: routeId || undefined,
+      rankTag: rankTag || undefined,
+      isAlert,
+      alertType: (alertType || 'GENERAL').toLowerCase(),
     };
-    setPosts([washPost, ...posts]);
-    addPoints(POINT_VALUES.TAXI_WASH_UPLOAD);
+    return (await run(() => api('/api/messages', { method: 'POST', body }))) !== null;
   };
 
   const handleLikePost = (postId: string) => {
-    setPosts(prev => prev.map(p => {
-      if (p.id === postId && !p.likedBy.includes(user.id)) {
-        return { ...p, likes: p.likes + 1, likedBy: [...p.likedBy, user.id] };
-      }
-      return p;
-    }));
-    addPoints(1);
+    void run(() => api(`/api/posts/${postId}/like`, { method: 'POST' }));
   };
 
-  const handleReplyPost = (postId: string, content: string) => {
-    const moderation = moderateContent(content);
-    if (!moderation.isAllowed) {
-      if (moderation.action === 'suspend') {
-        setUser(prev => ({
-          ...prev,
-          isBanned: true,
-          suspensionEndDate: getSuspensionEndDate(),
-          suspensionReason: moderation.reason
-        }));
-        setShowSuspensionModal(true);
-        return;
-      }
-      alert(moderation.reason);
-      return;
+  const handleReplyPost = async (postId: string, content: string) =>
+    (await run(() => api(`/api/posts/${postId}/replies`, { method: 'POST', body: { content } }))) !== null;
+
+  const handleCreatePost = async (content: string, isAnonymous: boolean, image?: string, voiceNote?: string) =>
+    (await run(() => api('/api/posts', { method: 'POST', body: { content, isAnonymous, image, voiceNote } }))) !== null;
+
+  const handleSubmitSuggestion = async (content: string, type: 'IMPROVE' | 'REMOVE') =>
+    (await run(() => api('/api/suggestions', { method: 'POST', body: { content, kind: type.toLowerCase() } }))) !== null;
+
+  const handleSubmitQuestion = async (question: string, routeInfo?: { originId: string; destinationId: string }) => {
+    const routeId = routeInfo
+      ? routes.find(r => r.originId === routeInfo.originId && r.destinationId === routeInfo.destinationId)?.id
+      : undefined;
+    return (await run(() => api('/api/faqs', { method: 'POST', body: { question, routeId } }))) !== null;
+  };
+
+  const handleAnswerFAQ = async (faqId: string, answer: string, priceUpdate?: { routeId: string; newPrice: number }) => {
+    const answered = await run(() => api(`/api/faqs/${faqId}/answer`, { method: 'POST', body: { answer } }));
+    if (answered && priceUpdate) await handleUpdateFare(priceUpdate.routeId, priceUpdate.newPrice);
+    return answered !== null;
+  };
+
+  const handleVerifyAnswer = async (faqId: string, corrections?: string, priceUpdate?: { routeId: string; newPrice: number }) => {
+    let ok: unknown;
+    if (corrections && user) {
+      // A correction replaces the answer, which then needs fresh verification from others.
+      const current = faqs.find(f => f.id === faqId)?.answer ?? '';
+      const answer = `${current}\n\n[Correction by ${user.name}]: ${corrections}`.slice(0, 500);
+      ok = await run(() => api(`/api/faqs/${faqId}/answer`, { method: 'POST', body: { answer } }));
+    } else {
+      ok = await run(() => api(`/api/faqs/${faqId}/verify`, { method: 'POST' }));
     }
-
-    setPosts(prev => prev.map(p => {
-      if (p.id === postId) {
-        const newReply = {
-          id: 'reply_' + Date.now(),
-          author: user.name,
-          authorId: user.id,
-          content,
-          timestamp: Date.now()
-        };
-        return { ...p, replies: [...p.replies, newReply] };
-      }
-      return p;
-    }));
-    addPoints(5);
+    if (ok && priceUpdate) await handleUpdateFare(priceUpdate.routeId, priceUpdate.newPrice);
+    return ok !== null;
   };
 
-  const handleSendMessage = (content: string, routeId?: string, isAlert: boolean = false, alertType: ChatMessage['alertType'] = 'GENERAL', channel: ChatMessage['channel'] = 'PASSENGERS', rankTag?: string) => {
-    if (user.isBanned) return;
-    
-    const moderation = moderateContent(content);
-    if (!moderation.isAllowed) {
-      if (moderation.action === 'suspend') {
-        setUser(prev => ({
-          ...prev,
-          isBanned: true,
-          suspensionEndDate: getSuspensionEndDate(),
-          suspensionReason: moderation.reason
-        }));
-        setShowSuspensionModal(true);
-        return;
-      }
-      alert(moderation.reason);
-      return;
-    }
-
-    const newMessage: ChatMessage = {
-      id: Math.random().toString(36).substr(2, 9),
-      senderId: user.id,
-      senderName: user.name,
-      role: user.role,
-      content,
-      timestamp: Date.now(),
-      channel,
-      rankTag,
-      routeId,
-      isAlert,
-      alertType
-    };
-
-    if (!isOnline) {
-      queueAction({ type: 'message', data: newMessage });
-    }
-
-    setChatMessages(prev => [newMessage, ...prev].slice(0, 50));
-  };
-
-  const handleUpdateRankStatus = (status: RankStatus) => {
-    const rank = TAXI_RANKS.find(r => r.id === status.rankId);
-    if (!rank) return;
-    setRankStatuses(prev => ({ ...prev, [status.rankId]: status }));
-    addPoints(POINT_VALUES.MARSHAL_POST_STATUS);
-  };
-
-  const handleAddPing = (ping: ActivePing) => {
-    if (!isOnline) {
-      queueAction({ type: 'ping', data: ping });
-    }
-    // Add destination and price to ping
-    const enrichedPing = {
-      ...ping,
-      destinationId: '', // Will be set by passenger
-      price: undefined,
-      acceptedBy: [],
-      acceptedDriverNames: []
-    };
-    setActivePings(prev => [enrichedPing, ...prev].slice(0, 10));
-    addPoints(POINT_VALUES.PASSENGER_PING);
-  };
-
-  const handleAcceptPing = (pingId: string, driverId: string, driverName: string, price: number) => {
-    setActivePings(prev => prev.map(p => {
-      if (p.id === pingId) {
-        return {
-          ...p,
-          acceptedBy: [...(p.acceptedBy || []), driverId],
-          acceptedDriverNames: [...(p.acceptedDriverNames || []), driverName],
-          price: p.price || price
-        };
-      }
-      return p;
-    }));
-  };
-
-  const handleConfirmPickup = (pingId: string, userRole: UserRoleType) => {
-    setActivePings(prev => prev.filter(p => p.id !== pingId));
-    if (userRole === UserRole.PASSENGER) {
-      addPoints(POINT_VALUES.PASSENGER_CONFIRM_PICKUP);
-    } else if (userRole === UserRole.DRIVER) {
-      addPoints(POINT_VALUES.DRIVER_CONFIRM_PICKUP);
-    }
-  };
-
-  const handleConfirmDelivery = () => {
-    if (user.role === UserRole.PASSENGER) {
-      addPoints(POINT_VALUES.PASSENGER_DELIVERY_CONFIRM);
-      setUser(prev => ({ ...prev, tripsCompleted: (prev.tripsCompleted || 0) + 1 }));
-    }
-  };
-
-  const handleSubmitSuggestion = (s: Partial<Suggestion>) => {
-    const newSug: Suggestion = {
-      id: Math.random().toString(36).substr(2, 5),
-      userId: user.id,
-      userName: user.name,
-      content: s.content!,
-      type: s.type!,
-      timestamp: Date.now()
-    };
-    setSuggestions([newSug, ...suggestions]);
-    addPoints(POINT_VALUES.SUBMIT_SUGGESTION);
-  };
-
-  const handleSubmitReview = (review: Omit<Review, 'id' | 'timestamp'>) => {
-    const newReview: Review = {
-      ...review,
-      id: 'review_' + Date.now(),
-      timestamp: Date.now()
-    };
-    setReviews(prev => [newReview, ...prev]);
-    addPoints(15);
-  };
-
-  const handleAnswerFAQ = (id: string, answer: string, priceUpdate?: { routeId: string; newPrice: number }) => {
-    setFaqs(prev => prev.map(f => {
-      if (f.id === id) {
-        return { ...f, answer, answeredBy: user.name, priceUpdate, verifiedBy: [user.id], verificationCount: 1 };
-      }
-      return f;
-    }));
-    
-    // Auto-update price board if price update is provided
-    if (priceUpdate) {
-      setRoutes(prev => prev.map(r => {
-        if (r.id === priceUpdate.routeId) {
-          return { ...r, price: priceUpdate.newPrice, lastUpdatedBy: `${user.role} ${user.name}` };
-        }
-        return r;
-      }));
-    }
-    
-    addPoints(POINT_VALUES.ANSWER_FAQ);
-  };
-
-  const handleSubmitQuestion = (question: string, questionType: 'TEMPLATE' | 'CUSTOM', routeInfo?: { originId: string; destinationId: string }) => {
-    const newFAQ: FAQ = {
-      id: 'faq_' + Date.now(),
-      question,
-      timestamp: Date.now(),
-      verifiedBy: [],
-      verificationCount: 0,
-      questionType,
-      routeInfo
-    };
-    setFaqs(prev => [newFAQ, ...prev]);
-    addPoints(15);
-  };
-
-  const handleVerifyAnswer = (faqId: string, _isCorrect: boolean, corrections?: string, priceUpdate?: { routeId: string; newPrice: number }) => {
-    setFaqs(prev => prev.map(f => {
-      if (f.id === faqId) {
-        const currentVerified = f.verifiedBy || [];
-        
-        // Update answer if corrections provided
-        const updatedAnswer = corrections ? `${f.answer}\n\n[Correction by ${user.name}]: ${corrections}` : f.answer;
-        
-        return { 
-          ...f, 
-          answer: updatedAnswer,
-          verifiedBy: [...currentVerified, user.id],
-          verificationCount: (f.verificationCount || 0) + 1
-        };
-      }
-      return f;
-    }));
-    
-    // Auto-update price board if price update is provided
-    if (priceUpdate) {
-      setRoutes(prev => prev.map(r => {
-        if (r.id === priceUpdate.routeId) {
-          return { ...r, price: priceUpdate.newPrice, lastUpdatedBy: `${user.role} ${user.name}` };
-        }
-        return r;
-      }));
-    }
-    
-    // First verifier gets 50 points, subsequent get 10
-    const faq = faqs.find(f => f.id === faqId);
-    const isFirstVerifier = !faq?.verifiedBy || faq.verifiedBy.length === 0;
-    addPoints(isFirstVerifier ? 50 : 10);
-  };
-
-  const handleCreatePost = (content: string, isAnonymous: boolean, image?: string) => {
-    const moderation = moderateContent(content);
-    if (!moderation.isAllowed) {
-      if (moderation.action === 'suspend') {
-        setUser(prev => ({
-          ...prev,
-          isBanned: true,
-          suspensionEndDate: getSuspensionEndDate(),
-          suspensionReason: moderation.reason
-        }));
-        setShowSuspensionModal(true);
-        return;
-      }
-      alert(moderation.reason);
-      return;
-    }
-
-    const newPost: SocialPost = {
-      id: 'post_' + Date.now(),
-      author: isAnonymous ? 'Anonymous' : user.name,
-      authorId: user.id,
-      content,
-      isAnonymous,
-      timestamp: Date.now(),
-      likes: 0,
-      likedBy: [],
-      replies: [],
-      image
-    };
-
-    setPosts([newPost, ...posts]);
-    addPoints(10);
-  };
-
-  const handleEnableGeoTracking = () => {
-    const success = startTracking();
-    if (success) {
-      setUser(prev => ({ ...prev, geoTrackingEnabled: true }));
-      setShowGeoModal(false);
-    }
-  };
-
-  const handleDisableGeoTracking = () => {
-    stopTracking();
-    setUser(prev => ({ ...prev, geoTrackingEnabled: false }));
-  };
-
-  if (!isOnboarded) {
-    return <OnboardingFlow onComplete={handleOnboardingComplete} />;
+  if (!token) {
+    return <OnboardingFlow onAuthenticated={handleAuthenticated} />;
   }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-yellow-400 flex flex-col items-center justify-center gap-6 p-6 font-sans">
+        <div className="bg-black text-yellow-400 p-3 rounded-2xl font-black italic text-4xl shadow-[6px_6px_0_0_rgba(0,0,0,0.3)]">B</div>
+        <p className="text-sm font-black uppercase italic tracking-widest text-black" role="status">
+          {syncError ? syncError : 'Connecting to the Jozi network...'}
+        </p>
+        {syncError && (
+          <button onClick={signOut} className="bg-black text-white px-6 py-3 rounded-2xl font-black uppercase italic text-xs border-2 border-white">
+            Sign in again
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const role: UserRoleType = user.role;
+  // The server only reports a suspension while it is still running.
+  const suspendedUntil = user.suspensionEndDate ?? null;
+  const showSuspensionModal = suspendedUntil !== null && dismissedSuspension !== suspendedUntil;
+  const gpsCoords = isTracking ? appCoords : null;
 
   const renderContent = () => {
     switch (activeTab) {
@@ -518,31 +314,33 @@ const App: React.FC = () => {
               pings={activePings}
               addPoints={addPoints}
               routes={routes}
-              onUpdateRoute={handleUpdateRoute}
-              onConfirmPickup={(id) => handleConfirmPickup(id, UserRole.DRIVER)}
-              onLocationUpdate={() => {}}
-              onStatusUpdate={setGlobalDriverStatus}
-              onTripComplete={incrementTrips}
+              onUpdateFare={handleUpdateFare}
+              onDriverStatus={handleDriverStatus}
               messages={chatMessages}
               onSendMessage={handleSendMessage}
               onUploadWash={handleUploadWash}
-              onApproveMarshal={handleApproveMarshal}
+              pendingMarshals={pendingMarshals}
+              onVouchMarshal={handleVouchMarshal}
               showTutorial={showTutorial}
               onCloseTutorial={() => setShowTutorial(false)}
               isOnline={isOnline}
               otherDriversOnRoute={otherDriversOnRoute}
               onAcceptPing={handleAcceptPing}
+              gpsCoords={gpsCoords}
             />
           );
         } else if (role === UserRole.MARSHAL) {
           return (
             <MarshalDashboard
               user={user}
-              addPoints={addPoints}
               routes={routes}
               onUpdateStatus={handleUpdateRankStatus}
               currentStatuses={rankStatuses}
+              messages={chatMessages}
               onSendMessage={handleSendMessage}
+              onUpdateFare={handleUpdateFare}
+              pendingDrivers={pendingDrivers}
+              onReviewDriver={handleReviewDriver}
               isOnline={isOnline}
             />
           );
@@ -553,11 +351,9 @@ const App: React.FC = () => {
               addPoints={addPoints}
               routes={routes}
               onPing={handleAddPing}
-              onConfirmPickup={(id) => handleConfirmPickup(id, UserRole.PASSENGER)}
+              onCancelPing={handleCancelPing}
+              onConfirmPickup={handleConfirmPickup}
               onConfirmDelivery={handleConfirmDelivery}
-              rankStatuses={rankStatuses}
-              heroDriverStatus={globalDriverStatus}
-              onCheatingDetected={() => triggerError("Warning: Check Location Consistency.")}
               showTutorial={showTutorial}
               onCloseTutorial={() => setShowTutorial(false)}
               isOnline={isOnline}
@@ -567,83 +363,88 @@ const App: React.FC = () => {
               onSubmitReview={handleSubmitReview}
               activePings={activePings}
               otherDriversOnRoute={otherDriversOnRoute}
+              gpsCoords={gpsCoords}
             />
           );
         }
       case 'social':
         return (
-          <SocialFeed 
-            user={user} 
-            addPoints={addPoints} 
-            posts={posts} 
-            onLikePost={handleLikePost} 
+          <SocialFeed
+            user={user}
+            posts={posts}
+            onLikePost={handleLikePost}
             onReplyPost={handleReplyPost}
             onCreatePost={handleCreatePost}
           />
         );
       case 'leaderboard':
-        return <Leaderboard user={user} />;
+        return <Leaderboard user={user} entries={leaderboard} />;
       default:
         return null;
     }
   };
 
-  const randomVerse = BIBLE_VERSES[Math.floor(Math.random() * BIBLE_VERSES.length)];
+  const streakBonus = (user.currentStreak || 0) >= 3 ? ((user.currentStreak || 0) - 2) * 10 : 0;
 
   return (
     <div className={`min-h-screen bg-[#f0f0f0] flex flex-col max-w-md mx-auto relative border-x-4 border-black shadow-[20px_0_60px_rgba(0,0,0,1)] overflow-hidden font-sans ${errorFlash ? 'animate-flash-red' : ''}`}>
       {showSuspensionModal && (
-        <SuspensionModal 
-          user={user} 
-          onClose={() => setShowSuspensionModal(false)} 
+        <SuspensionModal
+          user={user}
+          onClose={() => setDismissedSuspension(suspendedUntil)}
         />
       )}
 
       {showGeoModal && (
-        <GeoTrackingModal 
+        <GeoTrackingModal
           onEnable={handleEnableGeoTracking}
           onCancel={() => setShowGeoModal(false)}
         />
       )}
 
       <header className="bg-yellow-400 p-5 shadow-md flex justify-between items-center sticky top-0 z-50 border-b-4 border-black">
-        <button onClick={() => setShowFeedbackHub(true)} className="flex items-center gap-3 active:scale-95 transition-transform group">
+        <button onClick={() => setShowFeedbackHub(true)} aria-label="Open suggestions and community questions" className="flex items-center gap-3 active:scale-95 transition-transform group">
           <div className="bg-black text-yellow-400 p-1.5 rounded-lg font-black italic text-2xl shadow-[3px_3px_0_0_rgba(0,0,0,1)] group-hover:bg-yellow-500 group-hover:text-black transition-all">B</div>
           <h1 className="text-3xl font-black tracking-tighter text-black uppercase italic">BHUBEZI</h1>
         </button>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => isTracking ? handleDisableGeoTracking() : setShowGeoModal(true)}
+            onClick={() => isTracking ? stopTracking() : setShowGeoModal(true)}
+            aria-label={isTracking ? 'Stop sharing GPS location' : 'Share GPS location'}
+            aria-pressed={isTracking}
             className={`p-2 rounded-xl border-2 border-black shadow-[3px_3px_0_0_rgba(0,0,0,1)] active:scale-95 transition-all ${isTracking ? 'bg-green-500 text-white' : 'bg-white text-gray-600'}`}
           >
             <MapPin size={18} />
           </button>
-          
+
           <button
             onClick={() => setShowTutorial(true)}
+            aria-label="Show the guide"
             className="bg-white p-2 rounded-xl border-2 border-black shadow-[3px_3px_0_0_rgba(0,0,0,1)] active:scale-95 text-black hover:bg-yellow-50"
           >
             <HelpCircle size={20} />
           </button>
           <button
             onClick={() => setShowStatsModal(true)}
+            aria-label={`${user.points} points. Open monthly record`}
             className="bg-black text-white px-3 py-1.5 rounded-full text-xs font-black flex items-center gap-1.5 border-2 border-white shadow-lg active:scale-90"
           >
             <Trophy size={14} className="text-yellow-400" />
             {user.points}
           </button>
           <button
-            onClick={() => setIsOnboarded(false)}
+            onClick={() => { if (window.confirm('Log out of Bhubezi on this phone?')) signOut(); }}
+            aria-label="Log out"
             className="bg-white p-2 rounded-xl border-2 border-black shadow-[3px_3px_0_0_rgba(0,0,0,1)] active:scale-95 transition-all flex items-center gap-1"
           >
-            <SwitchCamera size={20} className="text-black" />
+            <LogOut size={20} className="text-black" />
           </button>
         </div>
       </header>
 
-      {!isOnline && pendingCount > 0 && (
-        <div className="bg-orange-500 text-white px-4 py-2 text-center text-xs font-black uppercase animate-pulse">
-          {pendingCount} action{pendingCount > 1 ? 's' : ''} queued for sync
+      {!isOnline && (
+        <div className="bg-orange-500 text-white px-4 py-2 text-center text-xs font-black uppercase animate-pulse" role="status">
+          Offline - showing the last network update
         </div>
       )}
 
@@ -655,19 +456,19 @@ const App: React.FC = () => {
       )}
 
       {showStatsModal && (
-        <div className="fixed inset-0 z-[200] bg-black/90 backdrop-blur-md flex items-center justify-center p-6 animate-in zoom-in-95">
+        <div className="fixed inset-0 z-[200] bg-black/90 backdrop-blur-md flex items-center justify-center p-6 animate-in zoom-in-95" role="dialog" aria-modal="true" aria-label="Monthly record">
           <div className="bg-white w-full max-w-sm rounded-[3rem] border-4 border-black overflow-hidden flex flex-col max-h-[80vh] shadow-[15px_15px_0_0_rgba(0,0,0,1)]">
             <div className="bg-yellow-400 p-6 border-b-4 border-black flex justify-between items-center">
               <h2 className="text-2xl font-black uppercase italic tracking-tighter">MONTHLY RECORD</h2>
-              <button onClick={() => setShowStatsModal(false)} className="bg-black text-white p-2 rounded-xl border-2 border-white"><X size={20}/></button>
+              <button onClick={() => setShowStatsModal(false)} aria-label="Close" className="bg-black text-white p-2 rounded-xl border-2 border-white"><X size={20}/></button>
             </div>
             <div className="flex-1 overflow-y-auto p-6 space-y-4 no-scrollbar">
-              {user.currentStreak && user.currentStreak >= 3 && (
+              {streakBonus > 0 && (
                 <div className="bg-green-100 border-2 border-green-600 p-4 rounded-2xl flex items-center gap-3">
                   <Sparkles className="text-green-600" />
                   <div>
                     <p className="text-xs font-black uppercase">STREAK ACTIVE: {user.currentStreak} DAYS</p>
-                    <p className="text-[10px] font-bold text-green-700">Points are compounding! (+{(user.currentStreak-2)*10} BONUS)</p>
+                    <p className="text-[10px] font-bold text-green-700">Points are compounding! (+{streakBonus} BONUS)</p>
                   </div>
                 </div>
               )}
@@ -693,18 +494,43 @@ const App: React.FC = () => {
       )}
 
       <main className="flex-1 overflow-y-auto pb-24 p-5 no-scrollbar">
-        {user.role === UserRole.MARSHAL && (user.approvingDrivers?.length || 0) < 3 && (
+        {user.role === UserRole.MARSHAL && !user.isLegitimate && (
           <div className="mb-4 bg-orange-600 border-4 border-black p-4 rounded-3xl flex items-center gap-4 text-white shadow-[6px_6px_0_0_rgba(0,0,0,1)]">
             <ShieldAlert size={28} className="shrink-0 animate-pulse" />
             <div className="text-xs font-black uppercase">
               <p>LEGITIMACY PENDING</p>
-              <p className="opacity-70 mt-0.5 leading-tight">Need {3 - (user.approvingDrivers?.length || 0)} more driver approvals.</p>
+              <p className="opacity-70 mt-0.5 leading-tight">Need {Math.max(0, (user.vouchesRequired || 3) - (user.vouchesReceived || 0))} more driver approvals.</p>
             </div>
           </div>
         )}
-        {renderContent()}
+        {user.role === UserRole.DRIVER && !user.isVerified && (
+          <div className="mb-4 bg-orange-600 border-4 border-black p-4 rounded-3xl flex items-center gap-4 text-white shadow-[6px_6px_0_0_rgba(0,0,0,1)]">
+            <ShieldAlert size={28} className="shrink-0 animate-pulse" />
+            <div className="text-xs font-black uppercase">
+              <p>{user.verificationStatus === 'rejected' ? 'VERIFICATION REJECTED' : 'VERIFICATION PENDING'}</p>
+              <p className="opacity-70 mt-0.5 leading-tight">
+                {user.verificationStatus === 'rejected'
+                  ? 'Upload a clearer selfie to try again.'
+                  : user.verificationStatus === 'pending'
+                    ? 'A marshal will check your selfie before you can accept requests.'
+                    : 'Upload your selfie so a marshal can verify you.'}
+              </p>
+              {user.verificationStatus !== 'pending' && (
+                <label className="mt-2 inline-flex items-center gap-1 bg-black text-yellow-400 px-3 py-1.5 rounded-xl border-2 border-white cursor-pointer">
+                  UPLOAD SELFIE
+                  <input type="file" accept="image/*" capture="user" className="sr-only" onChange={e => { void handleSelfie(e.target.files?.[0]); e.target.value = ''; }} />
+                </label>
+              )}
+            </div>
+          </div>
+        )}
+        <Suspense fallback={<div className="py-20 text-center text-[10px] font-black uppercase tracking-widest text-gray-500" role="status">Loading...</div>}>
+          {renderContent()}
+        </Suspense>
       </main>
 
+      {showFeedbackHub && (
+      <Suspense fallback={null}>
       <FeedbackHub
         user={user}
         isOpen={showFeedbackHub}
@@ -717,16 +543,19 @@ const App: React.FC = () => {
         onSubmitQuestion={handleSubmitQuestion}
         onVerifyAnswer={handleVerifyAnswer}
       />
+      </Suspense>
+      )}
 
-      <nav className="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white border-t-4 border-black flex justify-around p-4 z-50">
-        {[
+      <nav className="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white border-t-4 border-black flex justify-around p-4 z-50" aria-label="Main">
+        {([
           { id: 'home', icon: MapPin, label: 'MAPS' },
           { id: 'social', icon: MessageSquare, label: 'TAVERN' },
           { id: 'leaderboard', icon: Trophy, label: 'RANKS' }
-        ].map(tab => (
+        ] as const).map(tab => (
           <button
             key={tab.id}
-            onClick={() => setActiveTab(tab.id as any)}
+            onClick={() => setActiveTab(tab.id)}
+            aria-current={activeTab === tab.id ? 'page' : undefined}
             className={`flex flex-col items-center gap-1 transition-all transform ${activeTab === tab.id ? 'text-yellow-600 scale-110' : 'text-gray-400'}`}
           >
             <tab.icon size={26} strokeWidth={activeTab === tab.id ? 3 : 2} />

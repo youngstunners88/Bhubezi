@@ -2,14 +2,7 @@
 
 > **South Africa's #1 Minibus Taxi App** - Track routes, find rides, and earn rewards.
 
-[![Website](https://img.shields.io/badge/Website-bhubez.co.za-yellow?style=for-the-badge&logo=google-chrome&logoColor=black)](https://bhubez.co.za)
-[![Made in SA](https://img.shields.io/badge/Made%20in-South%20Africa-green?style=for-the-badge&logo=south-africa)](https://bhubez.co.za)
-
----
-
-## 🌐 Live Website
-
-**🔗 [https://bhubez.co.za](https://bhubez.co.za)**
+[![Made in SA](https://img.shields.io/badge/Made%20in-South%20Africa-green?style=for-the-badge)](#)
 
 ---
 
@@ -51,45 +44,67 @@ Bhubezi is a community-powered app for Johannesburg's minibus taxi industry. It 
 ## 🚀 Quick Start
 
 ### Prerequisites
-- Node.js 18+
-- npm or yarn
+- Node.js 20+
+- Python 3.12
+- A MongoDB database (local `mongod` or MongoDB Atlas)
 
-### Development Setup
+### Run it locally
 
 ```bash
-# Clone the repository
-git clone https://github.com/yourorg/bhubezi.git
-cd bhubezi
+# API (FastAPI) on http://127.0.0.1:8000
+cd backend
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+MONGODB_URI=mongodb://127.0.0.1:27017 .venv/bin/uvicorn main:app --reload
+```
 
-# Install dependencies
+```bash
+# App (Vite) on http://localhost:5173, with /api proxied to the API
 cd frontend
-npm install
-
-# Start development server
+npm ci
 npm run dev
 ```
 
-Open http://localhost:3000
-
-### Build for Production
+### Checks
 
 ```bash
-cd frontend
-npm run build
+cd frontend && npm run typecheck && npm run lint && npm run build
 ```
 
-Output in `dist/` folder.
+```bash
+cd backend && .venv/bin/ruff check . && MONGODB_URI=<a test database> .venv/bin/pytest -q
+```
+
+---
+
+## ☁️ Deploying (Vercel)
+
+One Vercel project serves both halves (see `vercel.json`):
+
+- the Vite build from `frontend/` as static files, with security headers;
+- the FastAPI app as a Python function at `/api` (`api/index.py`).
+
+Set these in the Vercel project settings, never in git:
+
+| Variable | Purpose |
+|---|---|
+| `MONGODB_URI` | MongoDB Atlas connection string |
+| `JWT_SECRET` | 32+ random bytes for signing sign-in tokens |
+| `ADMIN_PHONES` | Comma-separated SA numbers with admin rights |
+| `DB_NAME` | Optional, default `bhubezi` |
+| `TOKEN_TTL_HOURS` | Optional, default 168 |
+
+Deploy a preview with `vercel` first, then promote it. What Vercel cannot do is
+listed in `AUDIT.md`.
 
 ---
 
 ## 📱 PWA Support
 
-Bhubezi works as a Progressive Web App:
+Bhubezi installs as a Progressive Web App:
 - ✅ Install on home screen
-- ✅ Works offline
-- ✅ Push notifications ready
+- ✅ Opens offline with the last ranks, routes and fares (actions need a connection)
 - ✅ Native app feel
-- ✅ Optimized for low data usage
+- ✅ Low data use: photos are shrunk on the phone, updates are only sent when something changed
 
 ---
 
@@ -97,13 +112,14 @@ Bhubezi works as a Progressive Web App:
 
 | Technology | Purpose |
 |------------|---------|
-| **React 19** | UI Framework |
-| **TypeScript** | Type Safety |
-| **Tailwind CSS** | Utility-first Styling |
-| **Vite** | Fast Development & Building |
-| **Radix UI** | Accessible Components |
-| **Leaflet** | Interactive Maps |
+| **React 19 + TypeScript** | App |
+| **Tailwind CSS** | Styling |
+| **Vite** | Build |
+| **Leaflet** | Maps |
 | **Lucide** | Icons |
+| **FastAPI (Python 3.12)** | API |
+| **MongoDB** | Data |
+| **Vercel** | Hosting |
 
 ---
 
@@ -116,7 +132,7 @@ This app is specifically designed for SA's unique minibus taxi industry:
 - **Rank culture** — Taxis operate from designated ranks
 - **Community verified** — Prices/info verified by users
 - **Low data usage** — Optimized for township connectivity
-- **Works offline** — Sync when connected
+- **Opens offline** — last known routes and fares
 
 ### Key Terms
 | Term | Meaning |
@@ -145,18 +161,21 @@ This app is specifically designed for SA's unique minibus taxi industry:
 
 ```
 Bhubezi/
-├── frontend/              # Main frontend application
+├── frontend/              # The app (React + Vite)
 │   ├── src/
-│   │   ├── components/    # React components
-│   │   ├── hooks/         # Custom hooks
-│   │   ├── constants/     # App constants
-│   │   ├── types/         # TypeScript types
-│   │   └── lib/           # Utilities
-│   ├── public/            # Static assets
-│   └── dist/              # Build output
-├── backend/               # Python backend (Flask)
-├── app/                   # Alternative app directory
-└── docs/                  # Documentation
+│   │   ├── components/    # Screens and widgets
+│   │   ├── hooks/         # Snapshot polling, GPS, moderation
+│   │   ├── lib/           # API client, mappers, media, traffic
+│   │   ├── constants/     # Ranks, routes, point values
+│   │   └── types/
+│   └── public/            # Icons, manifest, service worker
+├── backend/               # The API (FastAPI)
+│   ├── bhubezi_api/       # Routes, models, security, database
+│   └── tests/             # pytest, against a real MongoDB
+├── api/index.py           # Vercel entry point for the API
+├── vercel.json            # Build, routing and security headers
+├── app/                   # The original design (reference only)
+└── docs/screenshots/      # Before/after design comparisons
 ```
 
 ---
@@ -175,9 +194,10 @@ Bhubezi/
 
 ## 📝 Documentation
 
-- `SA_TAXI_CONTEXT.md` — Industry research & terminology
-- `TRANSFORMATION_SUMMARY.md` — Development log
-- `README.md` — This file
+- `AUDIT.md` — launch audit, fixed bugs, proof and Vercel limits
+- `HANDOFF.md` — the launch brief
+- `SA_TAXI_CONTEXT.md` — industry research & terminology
+- `TRANSFORMATION_SUMMARY.md` — development log
 
 ---
 
@@ -195,14 +215,7 @@ This is a community project for the Jozi taxi industry. Contributions welcome!
 
 ## 📄 License
 
-MIT License — See LICENSE file
-
----
-
-## 📞 Support
-
-- **Website**: [https://bhubez.co.za](https://bhubez.co.za)
-- **Email**: support@bhubez.co.za
+MIT License
 
 ---
 

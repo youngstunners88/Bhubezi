@@ -85,14 +85,16 @@ async def build_snapshot(user: dict | None) -> Snapshot:
     snapshot.suggestions = [Suggestion.model_validate(doc) for doc in suggestion_docs]
     snapshot.leaderboard = [
         LeaderboardEntry(
-            id=doc.get("id", ""),
-            name=doc.get("name", ""),
-            role=doc.get("role", "passenger"),
-            points=int(doc.get("points") or 0),
-            verified=bool(doc.get("verified")),
-            avatar_url=public_user(doc).avatar_url,
+            id=person.id,
+            name=person.name,
+            role=person.role,
+            points=person.points,
+            verified=person.verified,
+            avatar_url=person.avatar_url,
+            average_rating=person.average_rating,
+            review_count=person.review_count,
         )
-        for doc in board_docs
+        for person in (public_user(doc) for doc in board_docs)
     ]
     snapshot.me = own_profile(user)
 

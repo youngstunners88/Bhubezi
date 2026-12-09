@@ -114,7 +114,7 @@
 @keyframes slideInFromBottom {
   from {
     transform: translateY(20px);
-    opacity: 0;
+    opacity: 0.01; /* not 0: Chrome skips first-contentful-paint for content revealed only by an opacity animation from 0 */
   }
   to {
     transform: translateY(0);
@@ -125,7 +125,7 @@
 @keyframes slideInFromRight {
   from {
     transform: translateX(20px);
-    opacity: 0;
+    opacity: 0.01; /* not 0: Chrome skips first-contentful-paint for content revealed only by an opacity animation from 0 */
   }
   to {
     transform: translateX(0);
@@ -150,7 +150,7 @@
 @keyframes zoomIn {
   from {
     transform: scale(0.95);
-    opacity: 0;
+    opacity: 0.01; /* not 0: Chrome skips first-contentful-paint for content revealed only by an opacity animation from 0 */
   }
   to {
     transform: scale(1);
@@ -164,7 +164,7 @@
 
 /* Fade in animation */
 @keyframes fadeIn {
-  from { opacity: 0; }
+  from { opacity: 0.01; }
   to { opacity: 1; }
 }
 

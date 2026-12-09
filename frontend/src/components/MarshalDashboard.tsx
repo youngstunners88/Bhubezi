@@ -1,20 +1,24 @@
 import React, { useState, useMemo } from 'react';
-import type { UserProfile, RankStatus, QueueCapacity, ChatMessage, RoutePath } from '../types';
-import { TAXI_RANKS, POINT_VALUES } from '../constants';
+import type { UserProfile, RankStatus, QueueCapacity, ChatMessage, RoutePath, PendingPerson } from '../types';
+import { TAXI_RANKS } from '../constants';
 import { MapPin, Bell, Star, Trophy, Activity, User, MessageCircle, Banknote, X, Search, Send } from 'lucide-react';
+import VerificationQueue from './VerificationQueue';
 
 interface Props {
   user: UserProfile;
-  addPoints: (amount: number) => void;
   routes: RoutePath[];
-  onUpdateStatus: (status: RankStatus) => void;
+  onUpdateStatus: (rankId: string, capacity: QueueCapacity, loadEstimate: number) => Promise<boolean>;
   currentStatuses: Record<string, RankStatus>;
-  onSendMessage: (content: string, routeId?: string, isAlert?: boolean, alertType?: ChatMessage['alertType'], channel?: ChatMessage['channel'], rankTag?: string) => void;
+  messages: ChatMessage[];
+  onSendMessage: (content: string, routeId?: string, isAlert?: boolean, alertType?: ChatMessage['alertType'], channel?: ChatMessage['channel'], rankTag?: string) => Promise<boolean>;
+  onUpdateFare: (routeId: string, fare: number) => Promise<boolean>;
+  pendingDrivers: PendingPerson[];
+  onReviewDriver: (driverId: string, decision: 'approve' | 'reject') => void;
   isOnline?: boolean;
 }
 
 const MarshalDashboard: React.FC<Props> = ({
-  user, addPoints, routes, onUpdateStatus, currentStatuses, onSendMessage, isOnline = true
+  user, routes, onUpdateStatus, currentStatuses, messages, onSendMessage, onUpdateFare, pendingDrivers, onReviewDriver, isOnline = true
 }) => {
   const [selectedRank, setSelectedRank] = useState('');
   const [capacity, setCapacity] = useState<QueueCapacity>('HALF_FULL');
@@ -25,6 +29,7 @@ const MarshalDashboard: React.FC<Props> = ({
   const [chatInput, setChatInput] = useState('');
   const [chatChannel, setChatChannel] = useState<'DRIVERS' | 'MARSHALS' | 'PASSENGERS'>('DRIVERS');
   const [priceSearch, setPriceSearch] = useState('');
+  const [isBusy, setIsBusy] = useState(false);
 
   const categories = ['CBD', 'Soweto', 'Alexandra', 'Greater Joburg', 'East Rand', 'West Rand', 'Northern Suburbs', 'Long Distance'];
   const [selectedCategory, setSelectedCategory] = useState('CBD');
@@ -41,22 +46,20 @@ const MarshalDashboard: React.FC<Props> = ({
   }, [routes, priceSearch]);
 
   const filteredMessages = useMemo(() => {
-    return [] as ChatMessage[];
-  }, []);
+    return messages.filter(m => m.channel === chatChannel || m.isAlert);
+  }, [messages, chatChannel]);
 
-  const handleUpdatePrice = (routeId: string, _newPrice: number) => {
-    // Marshals can update prices
+  const handleUpdatePrice = async (routeId: string, value: string) => {
+    const newPrice = parseInt(value, 10);
     const route = routes.find(r => r.id === routeId);
-    if (route) {
-      addPoints(POINT_VALUES.SUBMIT_PRICE);
-    }
+    if (!route || !Number.isFinite(newPrice) || newPrice < 1 || newPrice === route.price) return;
+    if (await onUpdateFare(routeId, newPrice)) alert(`Fare updated to R${newPrice}. Sharp!`);
   };
 
-  const sendTextMsg = (e: React.FormEvent) => {
+  const sendTextMsg = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatInput.trim()) return;
-    onSendMessage(chatInput, undefined, false, 'GENERAL', chatChannel);
-    setChatInput('');
+    if (await onSendMessage(chatInput.trim(), undefined, false, 'GENERAL', chatChannel)) setChatInput('');
   };
 
   const filteredRanks = useMemo(() => 
@@ -64,33 +67,28 @@ const MarshalDashboard: React.FC<Props> = ({
     [selectedCategory]
   );
 
-  const handleUpdateStatus = () => {
-    if (!selectedRank) return;
-    
-    const status: RankStatus = {
-      rankId: selectedRank,
-      capacity,
-      lastUpdated: Date.now(),
-      marshalName: user.name,
-      loadEstimate
-    };
-    
-    onUpdateStatus(status);
-    alert('Rank status updated! +30 points earned.');
+  const handleUpdateStatus = async () => {
+    if (!selectedRank || isBusy) return;
+    setIsBusy(true);
+    const ok = await onUpdateStatus(selectedRank, capacity, loadEstimate);
+    setIsBusy(false);
+    if (ok) alert('Rank status updated! +30 points earned.');
   };
 
-  const handleSendAlert = () => {
-    if (!alertMessage.trim()) return;
-    
+  const handleSendAlert = async () => {
+    if (!alertMessage.trim() || isBusy) return;
+
     const rankName = TAXI_RANKS.find(r => r.id === selectedRank)?.name || 'Jozi Network';
-    const message = `[${rankName}] ${alertMessage}`;
-    
-    onSendMessage(message, undefined, true, 'GENERAL', 'DRIVERS', rankName);
-    onSendMessage(message, undefined, true, 'GENERAL', 'PASSENGERS', rankName);
-    
-    setAlertMessage('');
-    addPoints(POINT_VALUES.MARSHAL_PING_FLEET);
-    alert('Alert broadcasted to all users!');
+    const message = `[${rankName}] ${alertMessage.trim()}`;
+
+    // One alert: alerts are shown to every driver, marshal and passenger.
+    setIsBusy(true);
+    const ok = await onSendMessage(message, undefined, true, 'GENERAL', 'MARSHALS', rankName);
+    setIsBusy(false);
+    if (ok) {
+      setAlertMessage('');
+      alert('Alert broadcasted to all users!');
+    }
   };
 
   const getCapacityColor = (cap: QueueCapacity) => {
@@ -189,7 +187,7 @@ const MarshalDashboard: React.FC<Props> = ({
                   <div className="text-gray-800">TO: {getRankName(r.destinationId)}</div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <input type="number" defaultValue={r.price} onBlur={(e) => handleUpdatePrice(r.id, parseInt(e.target.value))} className="w-16 p-2 bg-white border-2 border-black rounded-lg font-black text-center text-sm shadow-[2px_2px_0_0_rgba(0,0,0,1)]" />
+                  <input key={`${r.id}-${r.price}`} type="number" min={1} max={2000} aria-label={`Fare from ${getRankName(r.originId)} to ${getRankName(r.destinationId)}`} defaultValue={r.price} onBlur={(e) => handleUpdatePrice(r.id, e.target.value)} className="w-16 p-2 bg-white border-2 border-black rounded-lg font-black text-center text-sm shadow-[2px_2px_0_0_rgba(0,0,0,1)]" />
                   <span className="text-xs font-black italic">R</span>
                 </div>
               </div>
@@ -296,7 +294,7 @@ const MarshalDashboard: React.FC<Props> = ({
 
         <button 
           onClick={handleUpdateStatus}
-          disabled={!selectedRank}
+          disabled={!selectedRank || isBusy}
           className={`w-full font-black py-4 rounded-[2rem] border-4 border-black transition-all ${selectedRank ? 'bg-orange-500 text-white shadow-[6px_6px_0_0_rgba(0,0,0,1)]' : 'bg-gray-200 text-gray-400 opacity-50 cursor-not-allowed'}`}
         >
           UPDATE STATUS +30 PTS
@@ -320,12 +318,20 @@ const MarshalDashboard: React.FC<Props> = ({
 
         <button 
           onClick={handleSendAlert}
-          disabled={!alertMessage.trim()}
+          disabled={!alertMessage.trim() || isBusy}
           className={`w-full font-black py-4 rounded-[2rem] border-4 border-black transition-all ${alertMessage.trim() ? 'bg-red-500 text-white shadow-[6px_6px_0_0_rgba(0,0,0,1)]' : 'bg-gray-200 text-gray-400 opacity-50 cursor-not-allowed'}`}
         >
           <Bell size={18} className="inline mr-2" /> BROADCAST ALERT +25 PTS
         </button>
       </div>
+
+      <VerificationQueue
+        title="VERIFY DRIVERS"
+        people={pendingDrivers}
+        mode="review"
+        onApprove={id => onReviewDriver(id, 'approve')}
+        onReject={id => onReviewDriver(id, 'reject')}
+      />
 
       {Object.keys(currentStatuses).length > 0 && (
         <div className="space-y-4">

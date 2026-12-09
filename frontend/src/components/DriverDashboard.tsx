@@ -1,36 +1,40 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
-import type { UserProfile, ActivePing, RoutePath, DriverStatus, ChatMessage } from '../types';
+import React, { useState, useMemo, useRef } from 'react';
+import type { UserProfile, ActivePing, RoutePath, ChatMessage, PendingPerson } from '../types';
 import { TAXI_RANKS, POINT_VALUES } from '../constants';
+import { gpsToMap } from '../lib/mappers';
+import TaxiWashUpload from './TaxiWashUpload';
+import VerificationQueue from './VerificationQueue';
 import { Play, Users, MapPin, Navigation, Square, Banknote, X, History, UserMinus, UserPlus, MessageCircle, ShieldAlert, Send, Search, Car, AlertTriangle, Zap, LocateFixed, ShieldCheck, Sparkles, Star, Trophy, Type, ChevronLeft, Bell, CheckCircle2, User } from 'lucide-react';
-import RouteMap from './RouteMap';
+import RouteMap from './LazyRouteMap';
 import ReferralRewards from './ReferralRewards';
+
+const rankLabel = (id: string) => TAXI_RANKS.find(r => r.id === id)?.name || id;
 
 interface Props {
   user: UserProfile;
   pings: ActivePing[];
   addPoints: (amount: number) => void;
   routes: RoutePath[];
-  onUpdateRoute: (route: RoutePath) => void;
-  onConfirmPickup: (pingId: string) => void;
-  onLocationUpdate: (coords: {x: number, y: number} | null) => void;
-  onStatusUpdate: (status: DriverStatus | null) => void;
-  onTripComplete?: () => void;
+  onUpdateFare: (routeId: string, fare: number) => Promise<boolean>;
+  onDriverStatus: (status: Record<string, unknown>) => Promise<boolean>;
   messages: ChatMessage[];
-  onSendMessage: (content: string, routeId?: string, isAlert?: boolean, alertType?: ChatMessage['alertType'], channel?: ChatMessage['channel'], rankTag?: string) => void;
-  onUploadWash: (photos: { front: string, back: string, side: string }) => void;
-  onApproveMarshal: (marshalId: string) => void;
+  onSendMessage: (content: string, routeId?: string, isAlert?: boolean, alertType?: ChatMessage['alertType'], channel?: ChatMessage['channel'], rankTag?: string) => Promise<boolean>;
+  onUploadWash: (photos: { front: string, back: string, side: string }) => Promise<boolean>;
+  pendingMarshals: PendingPerson[];
+  onVouchMarshal: (marshalId: string) => void;
   showTutorial?: boolean;
   onCloseTutorial?: () => void;
   isOnline?: boolean;
   otherDriversOnRoute?: { id: string; name: string; coords: {x: number, y: number} }[];
-  onAcceptPing?: (pingId: string, driverId: string, driverName: string, price: number) => void;
+  onAcceptPing?: (pingId: string, price?: number) => Promise<boolean>;
+  gpsCoords?: { x: number; y: number } | null;
 }
 
 const DriverDashboard: React.FC<Props> = ({
-  user, pings, addPoints, routes, onUpdateRoute,
-  onLocationUpdate, onStatusUpdate, onTripComplete, messages, onSendMessage,
+  user, pings, addPoints, routes, onUpdateFare, onDriverStatus,
+  messages, onSendMessage, onUploadWash, pendingMarshals, onVouchMarshal,
   showTutorial, onCloseTutorial, isOnline = true,
-  otherDriversOnRoute = [], onAcceptPing
+  otherDriversOnRoute = [], onAcceptPing, gpsCoords = null
 }) => {
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
@@ -39,23 +43,23 @@ const DriverDashboard: React.FC<Props> = ({
   const [customDestination, setCustomDestination] = useState('');
   const [useCustomDest, setUseCustomDest] = useState(false);
   const [useMyLocation, setUseMyLocation] = useState(false);
-  const [myCoords, setMyCoords] = useState<{ x: number, y: number } | null>(null);
-  const [isDriving, setIsDriving] = useState(false);
-  const [passengersEntered, setPassengersEntered] = useState(0);
-  const [passengersExited, setPassengersExited] = useState(0);
-  const [driverProgress, setDriverProgress] = useState(0);
+  const [pinnedCoords, setPinnedCoords] = useState<{ x: number, y: number } | null>(null);
+  const [isDriving, setIsDriving] = useState(Boolean(user.onDuty));
+  const [tripDestinationName, setTripDestinationName] = useState('');
+  const [occupancy, setOccupancy] = useState(0);
+  const [isBusy, setIsBusy] = useState(false);
   const [showPriceBoard, setShowPriceBoard] = useState(false);
   const [priceSearch, setPriceSearch] = useState('');
   const [showChat, setShowChat] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [chatChannel, setChatChannel] = useState<'DRIVERS' | 'MARSHALS' | 'PASSENGERS'>('DRIVERS');
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const locatingRef = useRef(false);
   const [tutorialStep, setTutorialStep] = useState(0);
   const [acceptedPings, setAcceptedPings] = useState<string[]>([]);
   const [showCompetingDrivers, setShowCompetingDrivers] = useState(true);
 
   const categories = ['CBD', 'Soweto', 'Alexandra', 'Greater Joburg', 'East Rand', 'West Rand', 'Northern Suburbs', 'Long Distance'];
-  const occupancy = Math.max(0, passengersEntered - passengersExited);
 
   const activeRoute = useMemo(() =>
     routes.find(r => (useMyLocation ? (r.originId === 'my-location' || r.originId === origin) : r.originId === origin) && r.destinationId === (useCustomDest ? 'custom' : destination)),
@@ -68,20 +72,22 @@ const DriverDashboard: React.FC<Props> = ({
   // Get pings for the current route
   const relevantPings = useMemo(() => {
     if (!activeRoute) return pings;
-    return pings.filter(p => {
-      // Show pings that match the current route
-      if (p.rankId && (p.rankId === origin || p.isCustom)) return true;
-      return true; // Show all pings for now
-    });
+    // Every waiting passenger stays visible; the ones at this driver's rank come first.
+    const atMyRank = (p: ActivePing) => (p.rankId === origin ? 0 : 1);
+    return [...pings].sort((a, b) => atMyRank(a) - atMyRank(b));
   }, [pings, activeRoute, origin]);
 
-  const handleAcceptPing = (ping: ActivePing) => {
-    const price = activeRoute?.price || 15;
-    if (onAcceptPing) {
-      onAcceptPing(ping.id, user.id, user.name, price);
-    }
+  // The quote is the price-board fare for the passenger's trip, else this route's fare.
+  const quoteFor = (ping: ActivePing) => ping.price || activeRoute?.price || 15;
+
+  const handleAcceptPing = async (ping: ActivePing) => {
+    if (!onAcceptPing || isBusy) return;
+    const price = quoteFor(ping);
+    setIsBusy(true);
+    const ok = await onAcceptPing(ping.id, price);
+    setIsBusy(false);
+    if (!ok) return;
     setAcceptedPings(prev => [...prev, ping.id]);
-    addPoints(POINT_VALUES.DRIVER_CONFIRM_PICKUP);
     alert(`Request accepted! Price: R${price}. Passenger will see you as an option.`);
   };
 
@@ -91,96 +97,78 @@ const DriverDashboard: React.FC<Props> = ({
 
   const filteredPriceRoutes = useMemo(() => {
     const search = priceSearch.toLowerCase();
-    return routes.filter(r => {
-      const originName = r.originId === 'my-location' ? 'My Location' : getRankName(r.originId).toLowerCase();
-      const destName = r.destinationId === 'custom' ? (r.customDestinationName || customDestination || '').toLowerCase() : getRankName(r.destinationId).toLowerCase();
-      return originName.includes(search) || (destName && destName.includes(search));
-    });
-  }, [routes, priceSearch, customDestination]);
+    return routes.filter(r => rankLabel(r.originId).toLowerCase().includes(search) || rankLabel(r.destinationId).toLowerCase().includes(search));
+  }, [routes, priceSearch]);
 
-  const driverCoords = useMemo(() => {
-    if (isDriving && activeRoute && activeRoute.path.length >= 2) {
-      const path = activeRoute.path;
-      const totalSegments = path.length - 1;
-      const segment = Math.min(Math.floor(driverProgress * totalSegments), totalSegments - 1);
-      const segmentProgress = (driverProgress * totalSegments) % 1;
-      const p1 = path[segment];
-      const p2 = path[segment + 1];
-      return {
-        x: p1.x + (p2.x - p1.x) * segmentProgress,
-        y: p1.y + (p2.y - p1.y) * segmentProgress
-      };
-    }
-    return myCoords;
-  }, [isDriving, activeRoute, driverProgress, myCoords]);
+  // Real positions only: live GPS while tracking is switched on, else the one-off "use my location" pin.
+  const driverCoords = gpsCoords || (useMyLocation ? pinnedCoords : null);
 
-  const handleUpdatePrice = (routeId: string, newPrice: number) => {
+  const handleUpdatePrice = async (routeId: string, value: string) => {
+    const newPrice = parseInt(value, 10);
     const existingRoute = routes.find(r => r.id === routeId);
-    if (existingRoute) {
-      onUpdateRoute({ ...existingRoute, price: newPrice, lastUpdatedBy: `DRIVER ${user.name}` });
-      addPoints(POINT_VALUES.SUBMIT_PRICE);
-    }
+    if (!existingRoute || !Number.isFinite(newPrice) || newPrice < 1 || newPrice === existingRoute.price) return;
+    if (await onUpdateFare(routeId, newPrice)) alert(`Fare updated to R${newPrice}. Sharp!`);
   };
 
   const handleUseLocation = () => {
     if (!useMyLocation) {
+      if (!navigator.geolocation) {
+        alert('This phone cannot share its location. Choose your rank instead.');
+        return;
+      }
+      if (locatingRef.current) return; // one GPS request at a time
+      locatingRef.current = true;
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          const { latitude: lat, longitude: lng } = pos.coords;
-          const x = ((lng - 27.9) / 0.3) * 100;
-          const y = (1 - (lat + 26.3) / 0.2) * 100;
-          setMyCoords({ x: Math.max(0, Math.min(100, x)), y: Math.max(0, Math.min(100, y)) });
+          locatingRef.current = false;
+          setPinnedCoords(gpsToMap(pos.coords.latitude, pos.coords.longitude));
           setUseMyLocation(true);
           setOrigin('');
         },
-        (err) => {
-          console.error(err);
+        () => {
+          locatingRef.current = false;
           alert('Could not get precise GPS location. Ensure location services are on, Boss!');
         },
-        { enableHighAccuracy: true }
+        { enableHighAccuracy: true, timeout: 15000 }
       );
     } else {
       setUseMyLocation(false);
-      setMyCoords(null);
+      setPinnedCoords(null);
     }
   };
 
-  useEffect(() => {
-    onLocationUpdate(driverCoords);
-  }, [driverCoords, onLocationUpdate]);
-
-  useEffect(() => {
-    if (isDriving) {
-      onStatusUpdate({
-        isEnRoute: true,
-        destinationName: useCustomDest ? customDestination : (TAXI_RANKS.find(r => r.id === destination)?.name || 'Jozi'),
-        occupancy,
-        lastUpdated: Date.now()
-      });
-      const interval = setInterval(() => {
-        setDriverProgress(p => (p + 0.005) % 1);
-      }, 500);
-      return () => clearInterval(interval);
-    } else {
-      onStatusUpdate(null);
-      setDriverProgress(0);
-    }
-  }, [isDriving, occupancy, onStatusUpdate, destination, customDestination, useCustomDest]);
-
-  const startTrip = () => {
-    if (!canStartService) return;
+  const startTrip = async () => {
+    if (!canStartService || isBusy) return;
+    const status: Record<string, unknown> = { onDuty: true, occupancy: 0 };
+    if (!useMyLocation) status.originRankId = origin;
+    if (useCustomDest) status.destinationName = customDestination.trim();
+    else status.destinationRankId = destination;
+    if (driverCoords) status.position = driverCoords;
+    setIsBusy(true);
+    const ok = await onDriverStatus(status);
+    setIsBusy(false);
+    if (!ok) return;
+    setTripDestinationName(useCustomDest ? customDestination.trim() : getRankName(destination));
+    setOccupancy(0);
     setIsDriving(true);
-    setPassengersEntered(0);
-    setPassengersExited(0);
-    addPoints(POINT_VALUES.DRIVER_START_TRIP);
   };
 
-  const finishTrip = () => {
-    setIsDriving(false);
-    if (onTripComplete) onTripComplete();
+  const finishTrip = async () => {
+    if (isBusy) return;
+    setIsBusy(true);
+    const ok = await onDriverStatus({ onDuty: false });
+    setIsBusy(false);
+    if (ok) setIsDriving(false);
   };
 
-  const handleDriverAlert = (type: ChatMessage['alertType'], baseMsg: string) => {
+  const changeOccupancy = (delta: number) => {
+    const next = Math.max(0, Math.min(15, occupancy + delta));
+    if (next === occupancy) return;
+    setOccupancy(next);
+    void onDriverStatus({ occupancy: next });
+  };
+
+  const handleDriverAlert = async (type: ChatMessage['alertType'], baseMsg: string) => {
     let locationTag = "Nearby Intersection";
     const currentPos = driverCoords;
     if (currentPos) {
@@ -192,19 +180,19 @@ const DriverDashboard: React.FC<Props> = ({
       locationTag = `${nearest.name} Intersection`;
     }
     const finalMsg = `[${locationTag}] ${baseMsg}`;
-    onSendMessage(finalMsg, activeRoute?.id, true, type, 'MARSHALS', locationTag);
-    onSendMessage(finalMsg, activeRoute?.id, true, type, 'DRIVERS', locationTag);
-    alert(`Alert broadcasted to Marshals & Drivers from ${locationTag}!`);
+    // One alert: alerts are shown to every driver, marshal and passenger.
+    if (await onSendMessage(finalMsg, activeRoute?.id, true, type, 'DRIVERS', locationTag)) {
+      alert(`Alert broadcasted to Marshals & Drivers from ${locationTag}!`);
+    }
   };
 
-  const sendTextMsg = (e: React.FormEvent) => {
+  const sendTextMsg = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatInput.trim()) return;
-    onSendMessage(chatInput, activeRoute?.id, false, 'GENERAL', chatChannel);
-    setChatInput('');
+    if (await onSendMessage(chatInput.trim(), activeRoute?.id, false, 'GENERAL', chatChannel)) setChatInput('');
   };
 
-  const canStartService = (useMyLocation || origin !== '') && (useCustomDest ? customDestination !== '' : destination !== '');
+  const canStartService = !isBusy && (useMyLocation ? pinnedCoords !== null : origin !== '') && (useCustomDest ? customDestination.trim().length >= 2 : destination !== '');
 
   const driverSteps = [
     { title: "Start Your Day", desc: "Select a rank or use your current location to show where you're starting from.", icon: <MapPin className="text-yellow-400" /> },
@@ -303,7 +291,7 @@ const DriverDashboard: React.FC<Props> = ({
                   <div className="text-gray-800">TO: {getRankName(r.destinationId)}</div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <input type="number" defaultValue={r.price} onBlur={(e) => handleUpdatePrice(r.id, parseInt(e.target.value))} className="w-16 p-2 bg-white border-2 border-black rounded-lg font-black text-center text-sm shadow-[2px_2px_0_0_rgba(0,0,0,1)]" />
+                  <input key={`${r.id}-${r.price}`} type="number" min={1} max={2000} aria-label={`Fare from ${getRankName(r.originId)} to ${getRankName(r.destinationId)}`} defaultValue={r.price} onBlur={(e) => handleUpdatePrice(r.id, e.target.value)} className="w-16 p-2 bg-white border-2 border-black rounded-lg font-black text-center text-sm shadow-[2px_2px_0_0_rgba(0,0,0,1)]" />
                   <span className="text-xs font-black italic">R</span>
                 </div>
               </div>
@@ -349,12 +337,12 @@ const DriverDashboard: React.FC<Props> = ({
                   <div className="flex items-center gap-2"><Navigation size={14} /> EN ROUTE TO:</div>
                   <div className="bg-yellow-400 text-black px-2 py-0.5 rounded-full">LIVE</div>
                 </div>
-                <p className="text-2xl font-black uppercase italic tracking-tighter leading-none border-b border-yellow-400/20 pb-3">{getRankName(destination)}</p>
+                <p className="text-2xl font-black uppercase italic tracking-tighter leading-none border-b border-yellow-400/20 pb-3">{tripDestinationName || 'JOZI'}</p>
                 <div className="flex justify-between items-center mt-3">
                   <div className="text-center"><p className="text-[8px] font-black uppercase opacity-60 leading-none">LOADED</p><p className="text-xl font-black">{occupancy}/15</p></div>
                   <div className="flex items-center gap-2">
-                    <button onClick={() => {setPassengersEntered(p => p+1); addPoints(5);}} className="bg-green-600 text-white p-3 rounded-2xl border-2 border-black shadow-[3px_3px_0_0_rgba(0,0,0,1)] active:translate-y-1 flex items-center gap-2"><UserPlus size={14} /><span className="text-[9px] font-black uppercase">LOAD</span></button>
-                    <button onClick={() => {if(occupancy > 0) {setPassengersExited(p => p+1); addPoints(5);}}} className="bg-red-600 text-white p-3 rounded-2xl border-2 border-black shadow-[3px_3px_0_0_rgba(0,0,0,1)] active:translate-y-1 flex items-center gap-2"><UserMinus size={14} /><span className="text-[9px] font-black uppercase">OFF</span></button>
+                    <button onClick={() => changeOccupancy(1)} className="bg-green-600 text-white p-3 rounded-2xl border-2 border-black shadow-[3px_3px_0_0_rgba(0,0,0,1)] active:translate-y-1 flex items-center gap-2"><UserPlus size={14} /><span className="text-[9px] font-black uppercase">LOAD</span></button>
+                    <button onClick={() => changeOccupancy(-1)} className="bg-red-600 text-white p-3 rounded-2xl border-2 border-black shadow-[3px_3px_0_0_rgba(0,0,0,1)] active:translate-y-1 flex items-center gap-2"><UserMinus size={14} /><span className="text-[9px] font-black uppercase">OFF</span></button>
                   </div>
                 </div>
               </div>
@@ -393,7 +381,7 @@ const DriverDashboard: React.FC<Props> = ({
                   {relevantPings.map(ping => {
                     const isAccepted = acceptedPings.includes(ping.id) || ping.acceptedBy?.includes(user.id);
                     const acceptedCount = ping.acceptedBy?.length || 0;
-                    const price = activeRoute?.price || 15;
+                    const price = quoteFor(ping);
                     return (
                       <div key={ping.id} className={`p-4 rounded-2xl border-4 shadow-[4px_4px_0_0_rgba(0,0,0,1)] ${isAccepted ? 'bg-green-50 border-green-400' : 'bg-white border-black'}`}>
                         <div className="flex justify-between items-start mb-2">
@@ -401,6 +389,7 @@ const DriverDashboard: React.FC<Props> = ({
                             <p className="text-sm font-black uppercase italic">{ping.passengerName}</p>
                             <p className="text-[9px] font-bold text-gray-400">
                               {ping.isCustom ? 'Custom Location' : TAXI_RANKS.find(r => r.id === ping.rankId)?.name || 'Unknown Rank'}
+                            {(ping.destinationId || ping.customDestination) && ` → ${ping.customDestination || getRankName(ping.destinationId || '')}`}
                             </p>
                           </div>
                           <div className="text-right">
@@ -413,6 +402,7 @@ const DriverDashboard: React.FC<Props> = ({
                         {!isAccepted ? (
                           <button 
                             onClick={() => handleAcceptPing(ping)}
+                            disabled={isBusy}
                             className="w-full bg-yellow-400 text-black py-3 rounded-xl font-black uppercase text-xs border-2 border-black shadow-[3px_3px_0_0_rgba(0,0,0,1)] active:translate-y-1"
                           >
                             ACCEPT REQUEST - R{price}
@@ -488,7 +478,7 @@ const DriverDashboard: React.FC<Props> = ({
                   <button onClick={() => handleDriverAlert('TRAFFIC', "HEAVY TRAFFIC!")} className="bg-orange-500 text-white p-4 rounded-2xl border-4 border-black shadow-[4px_4px_0_0_rgba(0,0,0,1)] flex flex-col items-center gap-1 active:translate-y-1"><AlertTriangle size={24} /><span className="text-[8px] font-black uppercase">Traffic</span></button>
                   <button onClick={() => handleDriverAlert('ALT_ROUTE', "ROAD IS CLEAR!")} className="bg-green-600 text-white p-4 rounded-2xl border-4 border-black shadow-[4px_4px_0_0_rgba(0,0,0,1)] flex flex-col items-center gap-1 active:translate-y-1"><Zap size={24} /><span className="text-[8px] font-black uppercase">Clear</span></button>
                 </div>
-                <button onClick={finishTrip} className="w-full bg-white text-red-600 font-black py-5 rounded-[2.5rem] border-4 border-red-600 uppercase tracking-widest text-[10px] flex items-center justify-center gap-2 shadow-[4px_4px_0_0_rgba(220,38,38,0.1)]"><Square size={16} fill="currentColor" /> FINISH TRIP</button>
+                <button onClick={finishTrip} disabled={isBusy} className="w-full bg-white text-red-600 font-black py-5 rounded-[2.5rem] border-4 border-red-600 uppercase tracking-widest text-[10px] flex items-center justify-center gap-2 shadow-[4px_4px_0_0_rgba(220,38,38,0.1)]"><Square size={16} fill="currentColor" /> FINISH TRIP</button>
               </div>
             )}
             <div className="bg-black text-white p-8 rounded-[3.5rem] border-4 border-yellow-400 shadow-[12px_12px_0_0_rgba(0,0,0,1)] grid grid-cols-3 gap-4">
@@ -508,6 +498,13 @@ const DriverDashboard: React.FC<Props> = ({
                 <p className="text-[7px] font-black uppercase text-gray-500 tracking-widest">POINTS</p>
               </div>
             </div>
+            <TaxiWashUpload onUpload={onUploadWash} />
+            <VerificationQueue
+              title="VOUCH FOR MARSHALS"
+              people={pendingMarshals}
+              mode="vouch"
+              onApprove={onVouchMarshal}
+            />
             <ReferralRewards userId={user.id} onReferral={() => addPoints(POINT_VALUES.AFFILIATE_SHARE)} />
           </>
         )}

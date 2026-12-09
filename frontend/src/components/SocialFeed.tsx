@@ -1,22 +1,27 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import type { UserProfile, SocialPost } from '../types';
 import { useContentModeration } from '../hooks/useContentModeration';
+import { blobToDataUrl, dataUrlBytes, downscaleImage, MAX_VOICE_BYTES } from '../lib/media';
 import { Send, User as UserIcon, MessageSquare, ThumbsUp, Shield, Sparkles, Image as ImageIcon, X, AlertTriangle, CornerDownRight, Mic, Square } from 'lucide-react';
 
 interface Props {
   user: UserProfile;
-  addPoints: (amount: number) => void;
   posts: SocialPost[];
   onLikePost: (postId: string) => void;
-  onReplyPost: (postId: string, content: string) => void;
-  onCreatePost: (content: string, isAnonymous: boolean, image?: string) => void;
+  onReplyPost: (postId: string, content: string) => Promise<boolean>;
+  onCreatePost: (content: string, isAnonymous: boolean, image?: string, voiceNote?: string) => Promise<boolean>;
 }
 
-const SocialFeed: React.FC<Props> = ({ user, addPoints, posts, onLikePost, onReplyPost, onCreatePost }) => {
+/** Recorders differ by phone: Chrome/Android records WebM, Safari/iPhone records MP4. */
+const pickAudioType = () =>
+  ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(t => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t));
+
+const SocialFeed: React.FC<Props> = ({ user, posts, onLikePost, onReplyPost, onCreatePost }) => {
   const [newPost, setNewPost] = useState('');
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const [isPosting, setIsPosting] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingTime, setRecordingTime] = useState(0);
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
@@ -28,14 +33,26 @@ const SocialFeed: React.FC<Props> = ({ user, addPoints, posts, onLikePost, onRep
   
   const { containsLinks } = useContentModeration();
 
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Leaving the Tavern mid-recording must release the microphone and the timer.
+  useEffect(() => () => {
+    if (recordingIntervalRef.current) clearInterval(recordingIntervalRef.current);
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.onstop = null;
+      recorder.stop();
+      recorder.stream.getTracks().forEach(track => track.stop());
+    }
+  }, []);
+
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setSelectedImage(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+      try {
+        setSelectedImage(await downscaleImage(file));
+      } catch (error) {
+        alert((error as Error).message);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
     }
   };
 
@@ -45,20 +62,30 @@ const SocialFeed: React.FC<Props> = ({ user, addPoints, posts, onLikePost, onRep
   };
 
   const startRecording = async () => {
+    if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      alert('This phone cannot record voice notes here. Type your message instead.');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
+      const mimeType = pickAudioType();
+      // A low bitrate keeps a minute of speech well under the 1 MB limit (and the user's data bundle).
+      const mediaRecorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 32000 });
       const audioChunks: Blob[] = [];
       
       mediaRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) audioChunks.push(e.data);
       };
       
-      mediaRecorder.onstop = () => {
-        const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
-        const audioUrl = URL.createObjectURL(audioBlob);
-        setVoiceNote(audioUrl);
+      mediaRecorder.onstop = async () => {
         stream.getTracks().forEach(track => track.stop());
+        const audioBlob = new Blob(audioChunks, { type: mediaRecorder.mimeType || mimeType || 'audio/webm' });
+        const dataUrl = await blobToDataUrl(audioBlob);
+        if (dataUrlBytes(dataUrl) > MAX_VOICE_BYTES) {
+          alert('That voice note is too long. Keep it under a minute.');
+          return;
+        }
+        setVoiceNote(dataUrl);
       };
       
       mediaRecorderRef.current = mediaRecorder;
@@ -69,7 +96,7 @@ const SocialFeed: React.FC<Props> = ({ user, addPoints, posts, onLikePost, onRep
       recordingIntervalRef.current = setInterval(() => {
         setRecordingTime(t => t + 1);
       }, 1000);
-    } catch (err) {
+    } catch {
       alert('Could not access microphone. Please allow microphone access.');
     }
   };
@@ -99,17 +126,19 @@ const SocialFeed: React.FC<Props> = ({ user, addPoints, posts, onLikePost, onRep
       return;
     }
     
-    // Create post with voice note if available
-    const postContent = voiceNote ? `[VOICE NOTE] ${newPost}` : newPost;
-    onCreatePost(postContent, isAnonymous, selectedImage || undefined);
+    if (isPosting) return;
+    setIsPosting(true);
+    const ok = await onCreatePost(newPost.trim(), isAnonymous, selectedImage || undefined, voiceNote || undefined);
+    setIsPosting(false);
+    if (!ok) return;
     setNewPost('');
     setSelectedImage(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
     setVoiceNote(null);
     setIsAnonymous(false);
-    addPoints(10);
   };
 
-  const submitReply = (e: React.FormEvent, postId: string) => {
+  const submitReply = async (e: React.FormEvent, postId: string) => {
     e.preventDefault();
     if (!replyText.trim()) return;
     
@@ -119,7 +148,7 @@ const SocialFeed: React.FC<Props> = ({ user, addPoints, posts, onLikePost, onRep
       return;
     }
     
-    onReplyPost(postId, replyText);
+    if (!(await onReplyPost(postId, replyText.trim()))) return;
     setReplyText('');
     setReplyingTo(null);
   };
@@ -230,6 +259,7 @@ const SocialFeed: React.FC<Props> = ({ user, addPoints, posts, onLikePost, onRep
               onChange={handleImageChange}
               accept="image/*"
               className="hidden"
+              aria-label="Add a photo"
             />
             <button
               type="button"
@@ -243,7 +273,7 @@ const SocialFeed: React.FC<Props> = ({ user, addPoints, posts, onLikePost, onRep
           </div>
           <button
             type="submit"
-            disabled={containsLinks(newPost)}
+            disabled={containsLinks(newPost) || isPosting || isRecording}
             className="flex-1 bg-black text-white py-3.5 rounded-full font-black flex items-center justify-center gap-3 hover:bg-gray-800 active:scale-95 transition-all shadow-[4px_4px_0px_0px_rgba(0,0,0,0.2)] border-2 border-white/20 uppercase italic tracking-tighter min-w-[120px] disabled:opacity-50 disabled:cursor-not-allowed"
           >
             POST <Send size={18} />
@@ -270,17 +300,25 @@ const SocialFeed: React.FC<Props> = ({ user, addPoints, posts, onLikePost, onRep
                 </div>
               )}
             </div>
-            <p className="font-black text-lg text-gray-800 mb-4 leading-tight italic tracking-tight">&quot;{post.content}&quot;</p>
+            {post.content && <p className="font-black text-lg text-gray-800 mb-4 leading-tight italic tracking-tight">&quot;{post.content}&quot;</p>}
             {post.type === 'TAXI_WASH' && post.washPhotos && (
               <div className="grid grid-cols-3 gap-2 mb-5">
-                <div className="aspect-square rounded-xl overflow-hidden border-2 border-black/5"><img src={post.washPhotos.front} className="w-full h-full object-cover grayscale" /></div>
-                <div className="aspect-square rounded-xl overflow-hidden border-2 border-black/5"><img src={post.washPhotos.back} className="w-full h-full object-cover grayscale" /></div>
-                <div className="aspect-square rounded-xl overflow-hidden border-2 border-black/5"><img src={post.washPhotos.side} className="w-full h-full object-cover grayscale" /></div>
+                <div className="aspect-square rounded-xl overflow-hidden border-2 border-black/5"><img src={post.washPhotos.front} alt="Front of the washed taxi" loading="lazy" className="w-full h-full object-cover grayscale" /></div>
+                <div className="aspect-square rounded-xl overflow-hidden border-2 border-black/5"><img src={post.washPhotos.back} alt="Back of the washed taxi" loading="lazy" className="w-full h-full object-cover grayscale" /></div>
+                <div className="aspect-square rounded-xl overflow-hidden border-2 border-black/5"><img src={post.washPhotos.side} alt="Side of the washed taxi" loading="lazy" className="w-full h-full object-cover grayscale" /></div>
               </div>
             )}
             {post.image && !post.type && (
               <div className="mb-5 rounded-2xl overflow-hidden border-2 border-black/5 aspect-video">
-                <img src={post.image} alt="Post content" className="w-full h-full object-cover" />
+                <img src={post.image} alt="Post content" loading="lazy" className="w-full h-full object-cover" />
+              </div>
+            )}
+            {post.voiceNoteUrl && (
+              <div className="mb-5 p-3 bg-blue-50 border-2 border-blue-400 rounded-2xl flex items-center gap-3">
+                <div className="w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center shrink-0">
+                  <Mic size={18} className="text-white" />
+                </div>
+                <audio src={post.voiceNoteUrl} controls preload="none" className="w-full h-8" aria-label={`Voice note from ${post.author}`} />
               </div>
             )}
             {post.replies && post.replies.length > 0 && (
@@ -299,6 +337,8 @@ const SocialFeed: React.FC<Props> = ({ user, addPoints, posts, onLikePost, onRep
             <div className="flex items-center gap-5 border-t-2 border-gray-50 pt-4">
               <button
                 onClick={() => onLikePost(post.id)}
+                aria-label={`Like (${post.likes})`}
+                aria-pressed={post.likedBy.includes(user.id)}
                 className={`flex items-center gap-2 transition-colors ${post.likedBy.includes(user.id) ? 'text-red-500' : 'text-gray-400 hover:text-red-500'}`}
               >
                 <ThumbsUp size={18} fill={post.likedBy.includes(user.id) ? 'currentColor' : 'none'} />
@@ -306,6 +346,7 @@ const SocialFeed: React.FC<Props> = ({ user, addPoints, posts, onLikePost, onRep
               </button>
               <button
                 onClick={() => setReplyingTo(replyingTo === post.id ? null : post.id)}
+                aria-label={`Reply (${post.replies.length})`}
                 className={`flex items-center gap-2 transition-colors ${replyingTo === post.id ? 'text-black' : 'text-gray-400 hover:text-black'}`}
               >
                 <MessageSquare size={18} />

@@ -1,0 +1,3 @@
+# Vercel installs this file for the Python function in api/index.py.
+# The pinned list lives with the backend; pip reads -r paths relative to this file.
+-r backend/requirements.txt

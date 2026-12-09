@@ -1,48 +1,80 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import type { UserProfile, RoutePath, ActivePing, RankStatus, TrafficLevel, DriverStatus, MarshalInfo, ChatMessage, Review } from '../types';
+import type { UserProfile, RoutePath, ActivePing, MarshalInfo, ChatMessage } from '../types';
 import { UserRole } from '../types';
 import { TAXI_RANKS, POINT_VALUES } from '../constants';
+import { gpsToMap } from '../lib/mappers';
+import { trafficFromAlerts } from '../lib/traffic';
 import { Navigation, Bell, MapPin, Car, Target, Clock, Banknote, LocateFixed, CheckCircle2, UserCheck, Users, X, Activity, Type, ChevronLeft, TrendingUp, Star, Trophy, MessageCircle, Send, Shield, User, Search } from 'lucide-react';
-import RouteMap from './RouteMap';
+import RouteMap from './LazyRouteMap';
 import ReferralRewards from './ReferralRewards';
+
+/** What the passenger asks for: from a rank or their own position, to a rank or a typed place. */
+export interface PingRequest {
+  originRankId?: string;
+  originPoint?: { x: number; y: number };
+  destinationRankId?: string;
+  customDestination?: string;
+}
+
+const rankLabel = (id: string) => TAXI_RANKS.find(r => r.id === id)?.name || id;
 
 interface Props {
   user: UserProfile;
   addPoints: (amount: number) => void;
   routes: RoutePath[];
-  onPing: (ping: ActivePing) => void;
-  onConfirmPickup: (pingId: string) => void;
-  onConfirmDelivery: () => void;
-  rankStatuses: Record<string, RankStatus>;
-  heroDriverStatus?: DriverStatus | null;
-  onCheatingDetected?: () => void;
+  onPing: (request: PingRequest) => Promise<ActivePing | null>;
+  onCancelPing: (pingId: string) => Promise<boolean>;
+  onConfirmPickup: (pingId: string) => Promise<boolean>;
+  onConfirmDelivery: (pingId: string) => Promise<boolean>;
   showTutorial?: boolean;
   onCloseTutorial?: () => void;
   isOnline?: boolean;
   marshals?: MarshalInfo[];
   messages?: ChatMessage[];
-  onSendMessage?: (content: string, routeId?: string, isAlert?: boolean, alertType?: ChatMessage['alertType'], channel?: ChatMessage['channel'], rankTag?: string) => void;
-  onSubmitReview?: (review: Omit<Review, 'id' | 'timestamp'>) => void;
-  reviews?: Review[];
+  onSendMessage?: (content: string, routeId?: string, isAlert?: boolean, alertType?: ChatMessage['alertType'], channel?: ChatMessage['channel'], rankTag?: string) => Promise<boolean>;
+  onSubmitReview?: (targetId: string, rating: number, comment: string) => Promise<boolean>;
   activePings?: ActivePing[];
   otherDriversOnRoute?: { id: string; name: string; coords: {x: number, y: number} }[];
+  gpsCoords?: { x: number; y: number } | null;
 }
 
-const PassengerDashboard: React.FC<Props> = ({ user, addPoints, routes, onPing, onConfirmPickup, onConfirmDelivery, showTutorial, onCloseTutorial, isOnline = true, marshals = [], messages = [], onSendMessage, onSubmitReview, activePings = [], otherDriversOnRoute = [] }) => {
+const TRIP_KEY = 'bhubezi_trip';
+
+interface TripInProgress {
+  pingId: string;
+  destinationName: string;
+}
+
+const loadTrip = (userId: string): TripInProgress | null => {
+  try {
+    const raw = localStorage.getItem(`${TRIP_KEY}:${userId}`);
+    return raw ? (JSON.parse(raw) as TripInProgress) : null;
+  } catch {
+    return null;
+  }
+};
+
+const saveTrip = (userId: string, trip: TripInProgress | null) => {
+  try {
+    if (trip) localStorage.setItem(`${TRIP_KEY}:${userId}`, JSON.stringify(trip));
+    else localStorage.removeItem(`${TRIP_KEY}:${userId}`);
+  } catch {
+    // Storage blocked: the trip just won't survive a reload.
+  }
+};
+
+const PassengerDashboard: React.FC<Props> = ({ user, addPoints, routes, onPing, onCancelPing, onConfirmPickup, onConfirmDelivery, showTutorial, onCloseTutorial, isOnline = true, marshals = [], messages = [], onSendMessage, onSubmitReview, activePings = [], otherDriversOnRoute = [], gpsCoords = null }) => {
   const [selectedRank, setSelectedRank] = useState('');
   const [destinationRank, setDestinationRank] = useState('');
   const [originTab, setOriginTab] = useState('CBD');
   const [destTab, setDestTab] = useState('CBD');
   const [useCustomDest, setUseCustomDest] = useState(false);
   const [customDestination, setCustomDestination] = useState('');
-  const [isWaiting, setIsWaiting] = useState(false);
-  const [isEnRoute, setIsEnRoute] = useState(false);
+  const [trip, setTrip] = useState<TripInProgress | null>(() => loadTrip(user.id));
+  const [isBusy, setIsBusy] = useState(false);
   const [useMyLocation, setUseMyLocation] = useState(false);
-  const [myCoords, setMyCoords] = useState<{ x: number, y: number } | null>(null);
+  const [pinnedCoords, setPinnedCoords] = useState<{ x: number, y: number } | null>(null);
   const [showPriceBoard, setShowPriceBoard] = useState(false);
-  const [walkingSpeedCongruency, setWalkingSpeedCongruency] = useState(1.0);
-  const [trafficLevel, setTrafficLevel] = useState<TrafficLevel>('MODERATE');
-  const [currentPingId, setCurrentPingId] = useState<string | null>(null);
   const [tutorialStep, setTutorialStep] = useState(0);
   
   // Comms and marshal selection states
@@ -51,33 +83,27 @@ const PassengerDashboard: React.FC<Props> = ({ user, addPoints, routes, onPing, 
   const [selectedMarshalId, setSelectedMarshalId] = useState<string>('');
   const [showMarshalSelect, setShowMarshalSelect] = useState(false);
   const [showReviewModal, setShowReviewModal] = useState(false);
-  const [reviewTarget, setReviewTarget] = useState<{id: string, name: string, role: typeof UserRole[keyof typeof UserRole]} | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<{id: string, name: string} | null>(null);
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
   const [showCompetingDrivers, setShowCompetingDrivers] = useState(true);
   const [priceSearch, setPriceSearch] = useState('');
   
-  // Use activePings to get current ping info
+  // The server is the source of truth: my open request, if any, is in the network snapshot.
   const currentPingInfo = useMemo(() => {
     return activePings.find(p => p.passengerId === user.id);
   }, [activePings, user.id]);
+  const isEnRoute = trip !== null;
+  const isWaiting = !isEnRoute && currentPingInfo !== undefined;
+  const myCoords = useMyLocation ? (gpsCoords || pinnedCoords) : null;
 
+  // A clock that ticks each minute, so old traffic reports age out of the half-hour window.
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const trafficLevels: TrafficLevel[] = ['CLEAR', 'MODERATE', 'HEAVY', 'GRIDLOCK'];
-    const interval = setInterval(() => {
-      setTrafficLevel(trafficLevels[Math.floor(Math.random() * trafficLevels.length)]);
-    }, 8000);
-    return () => clearInterval(interval);
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(timer);
   }, []);
-
-  useEffect(() => {
-    if (isWaiting) {
-      const interval = setInterval(() => {
-        setWalkingSpeedCongruency(0.8 + Math.random() * 0.4);
-      }, 3000);
-      return () => clearInterval(interval);
-    }
-  }, [isWaiting]);
+  const trafficLevel = useMemo(() => trafficFromAlerts(messages, now), [messages, now]);
 
   const getRankName = (id: string) => TAXI_RANKS.find(r => r.id === id)?.name || (id === 'custom' ? customDestination : id);
   const categories = ['CBD', 'Soweto', 'Alexandra', 'Greater Joburg', 'East Rand', 'West Rand', 'Northern Suburbs', 'Long Distance'];
@@ -93,48 +119,80 @@ const PassengerDashboard: React.FC<Props> = ({ user, addPoints, routes, onPing, 
     const trafficMultiplier = { 'CLEAR': 1.0, 'MODERATE': 1.4, 'HEAVY': 2.2, 'GRIDLOCK': 4.5 }[trafficLevel];
     const stopDelay = (activeRoute?.path.length || 2) * 0.3;
     const baseMinutes = 8;
-    let eta = (baseMinutes * trafficMultiplier) + stopDelay;
-    if (isWaiting) eta = eta / walkingSpeedCongruency;
+    const eta = (baseMinutes * trafficMultiplier) + stopDelay;
     return Math.max(1, Math.round(eta));
-  }, [activeRoute, trafficLevel, isWaiting, walkingSpeedCongruency]);
+  }, [activeRoute, trafficLevel, isWaiting]);
 
   const handleUseLocation = () => {
     if (!useMyLocation) {
+      if (!navigator.geolocation) {
+        alert('This phone cannot share its location. Choose your rank instead.');
+        return;
+      }
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          const { latitude: lat, longitude: lng } = pos.coords;
-          const x = ((lng - 27.9) / 0.3) * 100;
-          const y = (1 - (lat + 26.3) / 0.2) * 100;
-          setMyCoords({ x: Math.max(0, Math.min(100, x)), y: Math.max(0, Math.min(100, y)) });
+          setPinnedCoords(gpsToMap(pos.coords.latitude, pos.coords.longitude));
           setUseMyLocation(true);
           setSelectedRank('');
         },
-        (_err) => { alert('Could not get precise GPS location.'); },
-        { enableHighAccuracy: true }
+        () => { alert('Could not get precise GPS location.'); },
+        { enableHighAccuracy: true, timeout: 15000 }
       );
     } else {
       setUseMyLocation(false);
-      setMyCoords(null);
+      setPinnedCoords(null);
     }
   };
 
-  const pingTaxi = () => {
+  const destinationLabel = () => (useCustomDest ? customDestination.trim() : getRankName(destinationRank));
+
+  const pingTaxi = async () => {
     if (!destinationRank && !useCustomDest) return alert('Select destination first!');
-    setIsWaiting(true);
-    const pingId = Math.random().toString(36).substr(2, 9);
-    onPing({ id: pingId, passengerId: user.id, passengerName: user.name, rankId: selectedRank || undefined, customCoords: myCoords || undefined, isCustom: useMyLocation, timestamp: Date.now() });
-    setCurrentPingId(pingId);
+    if (isBusy) return;
+    setIsBusy(true);
+    const request: PingRequest = useMyLocation && myCoords ? { originPoint: myCoords } : { originRankId: selectedRank };
+    if (useCustomDest) request.customDestination = customDestination.trim();
+    else request.destinationRankId = destinationRank;
+    const ping = await onPing(request);
+    setIsBusy(false);
+    if (ping) saveTrip(user.id, null);
   };
 
-  const handleArrival = () => {
-    onConfirmDelivery();
-    setIsEnRoute(false);
-    setSelectedRank('');
-    setDestinationRank('');
-    alert("Sharp! Safe arrival confirmed. +30 Points awarded.");
+  const handleCollected = async () => {
+    if (!currentPingInfo || isBusy) return;
+    setIsBusy(true);
+    const destinationName = currentPingInfo.customDestination || (currentPingInfo.destinationId ? getRankName(currentPingInfo.destinationId) : destinationLabel());
+    const ok = await onConfirmPickup(currentPingInfo.id);
+    setIsBusy(false);
+    if (ok) {
+      const next = { pingId: currentPingInfo.id, destinationName };
+      saveTrip(user.id, next);
+      setTrip(next);
+    }
   };
 
-  const canPing = (useMyLocation || selectedRank !== '') && (useCustomDest ? customDestination !== '' : destinationRank !== '');
+  const handleCancel = async () => {
+    if (!currentPingInfo || isBusy) return;
+    setIsBusy(true);
+    await onCancelPing(currentPingInfo.id);
+    setIsBusy(false);
+  };
+
+  const handleArrival = async () => {
+    if (!trip || isBusy) return;
+    setIsBusy(true);
+    const ok = await onConfirmDelivery(trip.pingId);
+    setIsBusy(false);
+    if (ok) {
+      saveTrip(user.id, null);
+      setTrip(null);
+      setSelectedRank('');
+      setDestinationRank('');
+      alert("Sharp! Safe arrival confirmed.");
+    }
+  };
+
+  const canPing = !isBusy && (useMyLocation ? myCoords !== null : selectedRank !== '') && (useCustomDest ? customDestination.trim().length >= 2 : destinationRank !== '' && destinationRank !== selectedRank);
 
   // Get marshals at selected rank
   const marshalsAtRank = useMemo(() => {
@@ -150,43 +208,30 @@ const PassengerDashboard: React.FC<Props> = ({ user, addPoints, routes, onPing, 
     );
   }, [messages, selectedRank]);
 
-  const handleSendMessage = (e: React.FormEvent) => {
+  const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatInput.trim() || !onSendMessage) return;
     const rankName = selectedRank ? TAXI_RANKS.find(r => r.id === selectedRank)?.name : undefined;
-    onSendMessage(chatInput, undefined, false, 'GENERAL', 'PASSENGERS', rankName);
-    setChatInput('');
+    const marshal = marshalsAtRank.find(m => m.id === selectedMarshalId);
+    const content = marshal ? `@${marshal.name} ${chatInput.trim()}` : chatInput.trim();
+    if (await onSendMessage(content, undefined, false, 'GENERAL', 'PASSENGERS', rankName)) setChatInput('');
   };
 
-  const handleSubmitReview = (e: React.FormEvent) => {
+  const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewTarget || !onSubmitReview) return;
-    onSubmitReview({
-      reviewerId: user.id,
-      reviewerName: user.name,
-      reviewerRole: UserRole.PASSENGER,
-      targetId: reviewTarget.id,
-      targetName: reviewTarget.name,
-      targetRole: reviewTarget.role,
-      rating: reviewRating,
-      comment: reviewComment
-    });
+    if (!(await onSubmitReview(reviewTarget.id, reviewRating, reviewComment.trim()))) return;
     setShowReviewModal(false);
     setReviewTarget(null);
     setReviewRating(5);
     setReviewComment('');
     alert('Review submitted! +15 points');
-    addPoints(15);
   };
 
   const filteredPriceRoutes = useMemo(() => {
     const search = priceSearch.toLowerCase();
-    return routes.filter(r => {
-      const dName = getRankName(r.destinationId).toLowerCase();
-      const oName = getRankName(r.originId).toLowerCase();
-      return dName.includes(search) || oName.includes(search);
-    });
-  }, [routes, priceSearch, customDestination]);
+    return routes.filter(r => rankLabel(r.originId).toLowerCase().includes(search) || rankLabel(r.destinationId).toLowerCase().includes(search));
+  }, [routes, priceSearch]);
 
   const selectRouteFromBoard = (originId: string, destId: string) => {
     if (originId === 'my-location') { handleUseLocation(); }
@@ -308,7 +353,7 @@ const PassengerDashboard: React.FC<Props> = ({ user, addPoints, routes, onPing, 
           </div>
         </div>
         <div className="relative rounded-[2.5rem] overflow-hidden border-4 border-black shadow-2xl h-64 z-10 bg-slate-100">
-          <RouteMap originId={selectedRank} destinationId={destinationRank} userCoords={myCoords} activeRoutePath={activeRoute?.path} activePings={(isWaiting || isEnRoute) ? [{ id: 'me', passengerId: user.id, passengerName: user.name, isCustom: useMyLocation, customCoords: myCoords || undefined, timestamp: Date.now() }] : []} otherDrivers={otherDriversOnRoute} />
+          <RouteMap originId={selectedRank} destinationId={destinationRank} userCoords={myCoords} activeRoutePath={activeRoute?.path} activePings={isWaiting && currentPingInfo ? [currentPingInfo] : []} otherDrivers={otherDriversOnRoute} />
         </div>
         
         {/* OTHER TAXIS ON ROUTE */}
@@ -374,7 +419,7 @@ const PassengerDashboard: React.FC<Props> = ({ user, addPoints, routes, onPing, 
                     className={`px-3 py-2 rounded-xl text-[9px] font-black uppercase border-2 flex items-center gap-1 ${selectedMarshalId === marshal.id ? 'bg-orange-500 text-white border-black' : 'bg-white text-gray-600 border-gray-200'}`}
                   >
                     <User size={10} />
-                    {marshal.name} ({marshal.rating}★)
+                    {marshal.name} ({marshal.rating !== null ? `${marshal.rating}★` : 'NEW'})
                   </button>
                 ))}
               </div>
@@ -400,7 +445,7 @@ const PassengerDashboard: React.FC<Props> = ({ user, addPoints, routes, onPing, 
                   <p className="text-xs font-bold leading-tight">{msg.content}</p>
                   {msg.role === UserRole.MARSHAL && onSubmitReview && (
                     <button 
-                      onClick={() => { setReviewTarget({id: msg.senderId, name: msg.senderName, role: UserRole.MARSHAL}); setShowReviewModal(true); }}
+                      onClick={() => { setReviewTarget({id: msg.senderId, name: msg.senderName}); setShowReviewModal(true); }}
                       className="text-[8px] font-black text-orange-500 uppercase mt-1 hover:underline"
                     >
                       Leave Review →
@@ -536,10 +581,10 @@ const PassengerDashboard: React.FC<Props> = ({ user, addPoints, routes, onPing, 
                       <Car size={12} /> {acceptedCount} DRIVER{acceptedCount > 1 ? 'S' : ''} ACCEPTED!
                     </p>
                     <div className="space-y-2">
-                      {currentPingInfo?.acceptedDriverNames?.map((name, idx) => (
-                        <div key={idx} className="flex justify-between items-center bg-white/10 p-2 rounded-xl">
-                          <span className="text-xs font-black">{name}</span>
-                          <span className="text-lg font-black text-green-400">R{currentPingInfo?.price || activeRoute?.price || 15}</span>
+                      {currentPingInfo?.quotes?.map(quote => (
+                        <div key={quote.driverId} className="flex justify-between items-center bg-white/10 p-2 rounded-xl">
+                          <span className="text-xs font-black">{quote.driverName}</span>
+                          <span className="text-lg font-black text-green-400">R{quote.price || currentPingInfo?.price || activeRoute?.price || 15}</span>
                         </div>
                       ))}
                     </div>
@@ -554,11 +599,11 @@ const PassengerDashboard: React.FC<Props> = ({ user, addPoints, routes, onPing, 
               );
             })()}
             
-            <button onClick={() => { onConfirmPickup(currentPingId!); setIsWaiting(false); setIsEnRoute(true); }} className="w-full bg-green-600 text-white py-4 rounded-2xl border-2 border-black font-black uppercase italic tracking-tighter flex items-center justify-center gap-2">
+            <button onClick={handleCollected} disabled={isBusy} className="w-full bg-green-600 text-white py-4 rounded-2xl border-2 border-black font-black uppercase italic tracking-tighter flex items-center justify-center gap-2">
               <UserCheck size={18} /> I'VE BEEN COLLECTED
             </button>
           </div>
-          <button onClick={() => setIsWaiting(false)} className="w-full bg-red-50 text-red-600 font-black py-4 rounded-2xl border-2 border-red-200 uppercase tracking-widest text-[10px]">CANCEL REQUEST</button>
+          <button onClick={handleCancel} disabled={isBusy} className="w-full bg-red-50 text-red-600 font-black py-4 rounded-2xl border-2 border-red-200 uppercase tracking-widest text-[10px]">CANCEL REQUEST</button>
         </div>
       )}
 
@@ -568,9 +613,9 @@ const PassengerDashboard: React.FC<Props> = ({ user, addPoints, routes, onPing, 
             <div className="flex flex-col gap-6">
               <div className="flex items-center gap-4">
                 <div className="w-16 h-16 bg-green-500 rounded-[1.8rem] flex items-center justify-center border-2 border-black"><Car className="text-white" size={32} /></div>
-                <div><p className="font-black text-lg text-green-400 uppercase italic tracking-tighter">JOURNEY LIVE</p><p className="text-[9px] font-black text-gray-400 uppercase mt-1">To: {getRankName(destinationRank)}</p></div>
+                <div><p className="font-black text-lg text-green-400 uppercase italic tracking-tighter">JOURNEY LIVE</p><p className="text-[9px] font-black text-gray-400 uppercase mt-1">To: {trip?.destinationName}</p></div>
               </div>
-              <button onClick={handleArrival} className="w-full bg-green-600 text-white py-5 rounded-[2rem] border-2 border-black font-black uppercase italic tracking-tighter shadow-[4px_4px_0_0_rgba(0,0,0,1)] active:translate-y-1 flex items-center justify-center gap-3">
+              <button onClick={handleArrival} disabled={isBusy} className="w-full bg-green-600 text-white py-5 rounded-[2rem] border-2 border-black font-black uppercase italic tracking-tighter shadow-[4px_4px_0_0_rgba(0,0,0,1)] active:translate-y-1 flex items-center justify-center gap-3">
                 <CheckCircle2 size={24} /> DELIVERED SAFE
               </button>
             </div>

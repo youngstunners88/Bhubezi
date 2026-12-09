@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { UserProfile } from '../types';
 import { AlertTriangle, Clock, ShieldAlert, Lock } from 'lucide-react';
 
@@ -8,13 +8,13 @@ interface Props {
 }
 
 const SuspensionModal: React.FC<Props> = ({ user, onClose }) => {
-  const daysRemaining = user.suspensionEndDate 
-    ? Math.ceil((user.suspensionEndDate - Date.now()) / (1000 * 60 * 60 * 24))
+  const [openedAt] = useState(() => Date.now());
+  // Whole hours left (rounded up), split into days and the hours after them.
+  const totalHours = user.suspensionEndDate
+    ? Math.max(0, Math.ceil((user.suspensionEndDate - openedAt) / (1000 * 60 * 60)))
     : 0;
-
-  const hoursRemaining = user.suspensionEndDate
-    ? Math.ceil((user.suspensionEndDate - Date.now()) / (1000 * 60 * 60)) % 24
-    : 0;
+  const daysRemaining = Math.floor(totalHours / 24);
+  const hoursRemaining = totalHours % 24;
 
   return (
     <div className="fixed inset-0 z-[300] bg-black/95 backdrop-blur-md flex items-center justify-center p-6">

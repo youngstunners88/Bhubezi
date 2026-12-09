@@ -1,130 +1,72 @@
-const CACHE_NAME = 'bhubezi-v1';
-const STATIC_ASSETS = [
-  '/',
-  '/index.html',
-  '/manifest.json',
-  '/bhubezi-icon.svg'
-];
+/* Bhubezi service worker: an offline app shell for low-data phones.
+ *
+ * - /api is never cached: pings, fares and messages must always be live
+ *   (the app keeps its own small copy of ranks and routes for offline use).
+ * - Navigation is network-first, so a new deploy shows up at once; offline it
+ *   falls back to the cached shell.
+ * - /assets files have content hashes in their names, so cache-first is safe.
+ */
+const VERSION = 'bhubezi-v2';
+const SHELL_CACHE = `${VERSION}-shell`;
+const ASSET_CACHE = `${VERSION}-assets`;
+const SHELL = ['/', '/manifest.json', '/bhubezi-icon.svg', '/bhubezi-icon-192.png'];
+const MAX_ASSETS = 60;
 
-// Install event - cache static assets
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => {
-        console.log('Caching static assets');
-        return cache.addAll(STATIC_ASSETS);
-      })
-      .catch(err => console.error('Cache install failed:', err))
-  );
+  event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL)));
   self.skipWaiting();
 });
 
-// Activate event - clean up old caches
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then(cacheNames => {
-      return Promise.all(
-        cacheNames
-          .filter(name => name !== CACHE_NAME)
-          .map(name => caches.delete(name))
-      );
-    })
+    caches
+      .keys()
+      .then((names) => Promise.all(names.filter((name) => !name.startsWith(VERSION)).map((name) => caches.delete(name))))
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
-// Fetch event - serve from cache or network
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  
-  // Skip non-GET requests
-  if (request.method !== 'GET') {
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return; // map tiles and other hosts: let the browser handle them
+  if (url.pathname.startsWith('/api/')) return; // never cache the API
+
+  if (request.mode === 'navigate') {
+    event.respondWith(networkFirst(request));
     return;
   }
-  
-  // Skip cross-origin requests
-  if (!request.url.startsWith(self.location.origin)) {
-    return;
-  }
-  
-  event.respondWith(
-    caches.match(request)
-      .then(cachedResponse => {
-        // Return cached response if found
-        if (cachedResponse) {
-          // Fetch in background to update cache
-          fetch(request)
-            .then(networkResponse => {
-              if (networkResponse.ok) {
-                caches.open(CACHE_NAME).then(cache => {
-                  cache.put(request, networkResponse.clone());
-                });
-              }
-            })
-            .catch(() => {});
-          
-          return cachedResponse;
-        }
-        
-        // Otherwise fetch from network
-        return fetch(request)
-          .then(networkResponse => {
-            if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'basic') {
-              return networkResponse;
-            }
-            
-            // Cache the new response
-            const responseToCache = networkResponse.clone();
-            caches.open(CACHE_NAME).then(cache => {
-              cache.put(request, responseToCache);
-            });
-            
-            return networkResponse;
-          })
-          .catch(error => {
-            console.error('Fetch failed:', error);
-            // Return offline fallback if available
-            if (request.mode === 'navigate') {
-              return caches.match('/index.html');
-            }
-            throw error;
-          });
-      })
-  );
-});
-
-// Background sync for offline actions
-self.addEventListener('sync', (event) => {
-  if (event.tag === 'sync-actions') {
-    event.waitUntil(syncPendingActions());
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(cacheFirst(request));
   }
 });
 
-// Push notification support
-self.addEventListener('push', (event) => {
-  if (event.data) {
-    const data = event.data.json();
-    event.waitUntil(
-      self.registration.showNotification(data.title, {
-        body: data.body,
-        icon: '/bhubezi-icon-192.png',
-        badge: '/bhubezi-icon-72.png',
-        tag: data.tag,
-        requireInteraction: true
-      })
-    );
+async function networkFirst(request) {
+  const cache = await caches.open(SHELL_CACHE);
+  try {
+    const response = await fetch(request);
+    if (response.ok) await cache.put('/', response.clone());
+    return response;
+  } catch {
+    const cached = await cache.match('/');
+    return cached || new Response('Offline. Reconnect to use Bhubezi.', { status: 503, headers: { 'Content-Type': 'text/plain' } });
   }
-});
+}
 
-// Notification click handler
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  event.waitUntil(
-    clients.openWindow('/')
-  );
-});
+async function cacheFirst(request) {
+  const cache = await caches.open(ASSET_CACHE);
+  const cached = await cache.match(request);
+  if (cached) return cached;
+  const response = await fetch(request);
+  if (response.ok) {
+    await cache.put(request, response.clone());
+    trim(cache);
+  }
+  return response;
+}
 
-async function syncPendingActions() {
-  // This would sync pending actions from IndexedDB
-  console.log('Syncing pending actions...');
+async function trim(cache) {
+  const keys = await cache.keys();
+  for (const key of keys.slice(0, Math.max(0, keys.length - MAX_ASSETS))) await cache.delete(key);
 }

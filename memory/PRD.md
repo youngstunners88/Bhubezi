@@ -4,13 +4,17 @@
 Build and maintain "Bhubezi", a South African Uber-like taxi application with three user roles: Passenger, Driver, and Marshal. The app allows ride tracking, community communication, referral rewards, and rank status management.
 
 ## Architecture
-- **Frontend**: React + TypeScript + Vite + TailwindCSS (located at `/app/frontend/`)
-- **Backend**: Not used (frontend-only with mock data)
-- **State Management**: React Hooks (useState, useEffect) with prop drilling from App.tsx
-- **UI Libraries**: Shadcn/UI, lucide-react icons
+- **Frontend**: React 19 + TypeScript + Vite + Tailwind CSS, in `frontend/`
+- **Backend**: FastAPI (Python 3.12) in `backend/`, MongoDB Atlas for data
+- **Hosting**: one Vercel project; the API runs as a Python function at `/api`
+- **Data flow**: the app polls `GET /api/snapshot` every 5 s (ETag, 304 when unchanged); every change is an authenticated API call
+- **Auth**: phone + password, bcrypt, signed bearer token
+- **Original design**: `app/` at commit `deff43b` is the visual reference; screens must match it at 375 px
 
 ## Key Files
-- `src/App.tsx` - Main state management, message handling, routing
+- `src/App.tsx` - Server state (snapshot), API actions, routing between screens
+- `src/lib/api.ts` - API client and types
+- `src/hooks/useSnapshot.ts` - Polling with ETag and offline reference cache
 - `src/components/Onboarding/OnboardingFlow.tsx` - Multi-step onboarding
 - `src/components/PassengerDashboard.tsx` - Passenger view with comms, map, referrals
 - `src/components/DriverDashboard.tsx` - Driver view with trip management, comms
@@ -34,7 +38,7 @@ Build and maintain "Bhubezi", a South African Uber-like taxi application with th
 - Price board for all roles
 - Leaderboard and points system
 - Content moderation
-- Offline mode support
+- Offline app shell with the last ranks, routes and fares
 - GPS tracking
 - Daily streak bonuses
 
@@ -52,10 +56,18 @@ Build and maintain "Bhubezi", a South African Uber-like taxi application with th
 - Testing agent iteration 4: 16/16 tests passed (100%)
 - All P0/P1/P2 issues resolved
 
+## Launch work (Dec 2026)
+- Real backend for every feature that was mock data (see `AUDIT.md`)
+- Accounts: phone + password, sign in, selfie upload
+- Marshals review new drivers; drivers vouch for new marshals
+- Voice notes and taxi-wash photos are stored
+- Traffic from real alerts; driver position from real GPS
+- Security headers, PWA icons, a service worker that never caches the API
+
 ## Backlog / Future Tasks
-- State management refactor (prop drilling -> Context/Zustand)
-- Component decomposition (large monolithic components)
-- Backend integration for real data persistence
-- Real-time messaging with WebSocket
-- Payment integration
+- Store onboarding taxi photos (needs an endpoint)
+- Track referral sign-ups and their points
+- Shared rate limiting (e.g. Redis) across Vercel instances
+- Object storage for photos and voice notes when volume grows
 - Push notifications
+- Payment integration

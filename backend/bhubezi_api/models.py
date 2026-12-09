@@ -333,6 +333,8 @@ class LeaderboardEntry(Api):
     points: int
     verified: bool = False
     avatar_url: str | None = None
+    average_rating: float | None = None
+    review_count: int = 0
 
 
 class PendingUser(Api):
