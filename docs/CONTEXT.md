@@ -11,6 +11,8 @@ each workspace's own `CONTEXT.md`, not here.
 | `../AUDIT.md` | Every fix with its proof, the design comparison, Vercel limits, and what's left for the owner | Current: update it in the same PR as the change |
 | `../memory/PRD.md` | Product requirements: roles, features and what's built | Current |
 | `../ops/learnings.md` | Lessons: what broke, why, and the rule that prevents it | Add a dated entry per lesson (`retro` skill) |
+| `decisions.md` | Owner decisions: question, options, ceiling, answer and the test that enforces it | Only the owner moves an entry to `decided` (`owner-gate` skill) |
+| `prompts/` | Prompts for the next session on a large job, for example `launch-hygiene.md` | Replace when the job is done |
 | `domain/sa-taxi-context.md` | The minibus-taxi industry, ranks, routes and local terms | Reference |
 | `history/vercel-launch-handoff.md` | The brief for the Vercel launch (done) | As written |
 | `history/boober-to-bhubezi.md` | The rebrand from Boober to Bhubezi | As written |

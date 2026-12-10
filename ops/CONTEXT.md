@@ -13,6 +13,8 @@ the ops scripts, the design baseline and the learnings log:
     original at 375×812.
   - `signals.py --pr N` or `--days 7`: failed CI, review comments, new Sentry issues and
     recent learnings, for a retro or the weekly review.
+  - `residuals.py [--max-open N]`: which of the five residual launch risks are still
+    open, judged from code and `docs/decisions.md` (the `residual-check` skill).
   - `bhubezi_ops.py`: shared helpers (GitHub REST via `gh api`, Vercel, Sentry).
 - `design-baseline/`: one mask per protected screen of the pixels accepted to differ
   from the original, and `accepted.json` with the reasons. Changing them needs the

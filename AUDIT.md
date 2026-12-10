@@ -171,8 +171,9 @@ These are real limits. None of them is hidden behind fake data.
    limit. If the database is unreachable, each instance falls back to its own memory.
 2. **No push or live sockets.** Vercel functions cannot hold WebSockets. The app polls
    `/api/snapshot` every 5 s (304 when nothing changed) and stops while the tab is hidden.
-3. **Photos and voice notes live in MongoDB** as data URLs under 1 MB each. That is
-   fine at launch, but object storage (Vercel Blob) is the step up when volume grows.
+3. **Photos and voice notes live in MongoDB.** Uploads arrive as data URLs under 1 MB.
+   The API decodes them and stores raw bytes in the `images` collection, served by
+   cacheable GET routes. Moving them to object storage is residual R3 (see below).
 4. **Taxi photos from onboarding are not stored.** The front and side photos a driver
    takes at sign-up have no backend endpoint; the original only kept them in memory.
    Taxi-wash photos *are* stored. This needs an owner decision.
@@ -200,7 +201,10 @@ Done: the database (Atlas integration), `JWT_SECRET`, `ADMIN_PHONES`, `SENTRY_DS
 pytest in CI, the live journeys, live Lighthouse, and production
 (https://bhubezi-chi.vercel.app, PRs #1 and #2).
 
-Left:
+Left (the five residual launch risks, R1–R5). `ops/scripts/residuals.py` reports
+which are open from evidence in code. The questions for the owner are in
+`docs/decisions.md`, and the plan to close all five is the `launch-hygiene` skill.
+The prompt for that session is in `docs/prompts/launch-hygiene.md`.
 1. Decide on limits 4 and 5.
 2. Delete the old `E2E ...` test accounts in Atlas (see `ops/CONTEXT.md`).
 3. Choose an SMS provider for OTP and password reset.
