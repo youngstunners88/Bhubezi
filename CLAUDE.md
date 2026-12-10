@@ -1,4 +1,48 @@
-# Working on Bhubezi
+# Bhubezi
+
+Bhubezi is a mobile web app (PWA) for Johannesburg's minibus-taxi network. Passengers
+ping a taxi, drivers pick them up, and marshals run the ranks. Live at
+https://bhubezi-chi.vercel.app.
+
+This file says what the project is and where to go for each task. Each workspace has its
+own `CONTEXT.md`. Read only the one your task needs.
+
+## Tech stack
+
+- Frontend: React 19, TypeScript (strict), Vite 7, Tailwind 3, Leaflet. It is a PWA.
+- Backend: FastAPI on Python 3.12, with the async pymongo driver.
+- Database: MongoDB Atlas, connected through Vercel's Atlas integration.
+- Deploy: one Vercel project. The app is served as static files and the API runs as a
+  Python function at `/api`. CI runs in GitHub Actions and errors go to Sentry.
+
+## Workspaces
+
+- `frontend/`: the app's screens, API client, service worker and end-to-end journeys.
+- `backend/`: the API's routes, models, auth, rate limits and pytest suite.
+- `ops/`: deploying, CI, the environment, monitoring and checks against production. The
+  files it covers are `vercel.json`, `api/`, `.github/` and the root `requirements.txt`.
+- `docs/`: product, domain and history docs, and design screenshots.
+
+## Routing
+
+| Task | Go to | Read | Skills |
+|------|-------|------|--------|
+| Change a screen, style or client behaviour | `frontend/` | `frontend/CONTEXT.md` | `/run`, `design:accessibility-review` |
+| Add or change an API endpoint or data rule | `backend/` | `backend/CONTEXT.md` | `/security-review` |
+| A feature that spans app and API | `backend/` first, then `frontend/` | both `CONTEXT.md` files | `/code-review` |
+| Deploy, CI, env vars, monitoring, production checks | `ops/` | `ops/CONTEXT.md` | — |
+| Understand the product or the taxi world | `docs/` | `docs/CONTEXT.md` | — |
+| Record a fix, proof or limit | `AUDIT.md` | `docs/CONTEXT.md` | — |
+
+Skills are used only if the session offers them.
+
+## Never break these
+
+- At 375 px, the onboarding, all three dashboards, the Tavern, the leaderboard and the
+  feedback hub must keep the original design (folder `app/` at commit `deff43b`).
+- No feature of the original app may be lost.
+- Every endpoint that changes data checks auth, and every endpoint has a test.
+- No secret goes into git. Secrets live in Vercel's environment settings.
 
 ## Standing rule from the owner: commit, push and ship when clear
 
@@ -27,11 +71,22 @@ Ask first, even under this rule:
 - changes to secrets or Vercel settings beyond what the task needs;
 - anything that costs money or adds a new service or account.
 
-## Project basics
+## Naming conventions
 
-- The app (React + Vite) is in `frontend/`; the API (FastAPI) is in `backend/`;
-  `api/index.py` is the Vercel entry point; `vercel.json` holds routing and headers.
-- Pinned Python packages are in the root `requirements.txt`, which is where Vercel reads them.
-- At 375 px, screens must keep the original design (`app/` at commit `deff43b`).
-- Never commit secrets. They live in Vercel's environment settings.
-- `AUDIT.md` is the ledger of fixes, proof and Vercel limits. Keep it current.
+- React components: `PascalCase.tsx` in `frontend/src/components/`. A screen made of
+  several files gets its own folder, for example `Onboarding/`.
+- Hooks: `useThing.ts` in `frontend/src/hooks/`. Helpers: `lowercase.ts` in
+  `frontend/src/lib/`.
+- API routes: one module per area in `backend/bhubezi_api/routes/`, served at
+  `/api/<area>/...`.
+- Tests: `backend/tests/test_<area>.py`, and `frontend/e2e/<name>.spec.ts`.
+- Docs: each workspace has a `CONTEXT.md`. Other docs use `kebab-case.md` in `docs/`.
+  The root keeps only `README.md`, `CLAUDE.md` and `AUDIT.md`.
+- Branches: `claude/<topic>`. Commit subjects describe the change in the imperative.
+
+## Keeping these files current
+
+The `CONTEXT.md` files are working notes. When a task teaches you something the next
+session needs, such as a gotcha, a new rule or a moved file, add it to the right
+`CONTEXT.md` in the same PR. Keep each one to about a page. When a workspace or a kind
+of task is added, add a row to the routing table above.

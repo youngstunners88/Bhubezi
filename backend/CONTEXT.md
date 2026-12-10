@@ -1,0 +1,79 @@
+# Backend workspace
+
+The API: FastAPI on Python 3.12, with the async pymongo driver against MongoDB. The
+package is `bhubezi_api/`. `main.py` exports `app`, and Vercel loads it through
+`../api/index.py`.
+
+## Where things are
+
+- `bhubezi_api/routes/`: one module per area. The areas are auth, verification,
+  network (snapshot, rank status, fares), pings, social, comms, feedback and images.
+- `models.py`: request and response models. Responses use camelCase; requests accept
+  camelCase or snake_case.
+- `serializers.py`: turns database documents into safe API models. It also holds the
+  only code path that awards points.
+- `security.py`: bcrypt, signed tokens, auth dependencies and the rate limiter.
+- `db.py`: the Mongo client (one per event loop), indexes, and `reset_for_tests`.
+- `config.py`: environment settings. `MONGODB_URI`, `BHUBEZI_MONGODB_URI` and
+  `MONGO_URL` are all accepted; the first one set wins.
+- `seed.py` and `reference_data.py`: ranks and routes, seeded with fixed-id upserts, so
+  cold starts never create duplicates.
+- `monitoring.py`: Sentry. It is off unless `SENTRY_DSN` is set, and sends no bodies,
+  user details or query values.
+
+## Rules of the domain
+
+- **Trust:** two kinds of people can verify drivers: admins (`ADMIN_PHONES`) and
+  marshals with 3 vouches from verified drivers. Verified drivers vouch for marshals.
+  Fares can be edited by verified drivers, legitimate marshals and admins.
+- **Comms:** passengers read and write the `passengers` channel only. Drivers and
+  marshals use all three channels. Alerts come only from drivers and marshals, and
+  everyone can see them.
+- **Points** are awarded only on the server, with cooldowns.
+- **Moderation:** a post with a link gets a 422. Explicit words suspend the account for
+  13 days.
+- **Account deletion:** `DELETE /api/auth/me` (password required) removes the person's
+  data. Answers they gave stay, credited to "Former member".
+
+## Rules for code
+
+- Every endpoint that changes data requires auth. Every endpoint has a test:
+  `test_platform.py::test_every_endpoint_is_exercised_by_a_test` fails the build if
+  one is missing. Test the not-allowed, not-owner and bad-input cases as well.
+- Rate-limit writes with `await limit_user(...)`. The limiter lives in MongoDB
+  (`rate_limits`, with hashed keys and a TTL). If the database is down, it falls back
+  to in-memory counts.
+- Pinned packages go in the root `requirements.txt`. `backend/requirements.txt` only
+  includes it, because Vercel cannot read `-r` includes.
+- A migration, or anything else that rewrites production data, needs the owner's
+  approval first.
+
+## Gotchas (already solved, do not undo)
+
+- The Mongo client uses `tz_aware=True`. Without it, sign-in and suspensions crash.
+- Tests set `security.BCRYPT_ROUNDS = 4`. Production keeps 12.
+- FastAPI 0.166 wraps included routers lazily, so count endpoints with
+  `app.openapi()["paths"]`, not `app.routes`.
+- `reset_for_tests` refuses any database whose name doesn't end in `_test`.
+
+## Checks
+
+```bash
+.venv/bin/ruff check . && .venv/bin/ruff format --check .
+```
+
+```bash
+MONGODB_URI=mongodb://127.0.0.1:27017 .venv/bin/pytest -q
+```
+
+```bash
+.venv/bin/pip-audit -r ../requirements.txt
+```
+
+pytest needs a real MongoDB and uses the database `bhubezi_test`. CI provides one as a
+Mongo 7 service. If you can't start `mongod` locally, rely on CI.
+
+## Good work here
+
+The endpoint has auth, a rate limit and tests, including the failure cases. ruff is
+clean, and no secret or personal data reaches logs or Sentry.
