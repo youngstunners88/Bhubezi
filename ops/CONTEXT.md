@@ -69,6 +69,9 @@ The files it covers sit where their tools expect them:
 8. **A cloud session starts** with `.claude/hooks/session-start.sh`. It installs the
    backend venv and `npm ci` in `frontend/` (only when their manifests change). It
    never starts MongoDB; pytest runs in CI.
+9. **Weekly review:** the scheduled task "Bhubezi weekly review" (Mondays 06:43
+   Johannesburg) runs `signals.py --days 7` and `prod_check.py`, then opens and ships
+   a PR improving a test, skill or `CONTEXT.md` when something is actionable.
 
 ## Vercel limits
 
