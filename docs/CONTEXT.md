@@ -10,10 +10,11 @@ each workspace's own `CONTEXT.md`, not here.
 | `../README.md` | What the app is, how to run and deploy it | Current |
 | `../AUDIT.md` | Every fix with its proof, the design comparison, Vercel limits, and what's left for the owner | Current: update it in the same PR as the change |
 | `../memory/PRD.md` | Product requirements: roles, features and what's built | Current |
+| `../ops/learnings.md` | Lessons: what broke, why, and the rule that prevents it | Add a dated entry per lesson (`retro` skill) |
 | `domain/sa-taxi-context.md` | The minibus-taxi industry, ranks, routes and local terms | Reference |
 | `history/vercel-launch-handoff.md` | The brief for the Vercel launch (done) | As written |
 | `history/boober-to-bhubezi.md` | The rebrand from Boober to Bhubezi | As written |
-| `screenshots/` | Before, after and diff images at 375 px | Add new ones when a screen changes |
+| `screenshots/` | Before, after and diff images at 375 px, made by `ops/scripts/design_check.py` | Regenerate with `--update-screenshots` when an accepted change lands |
 
 Files under `history/` are records. Don't edit them to match today; write today's
 truth in the current files instead.

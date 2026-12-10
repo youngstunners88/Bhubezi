@@ -175,7 +175,11 @@ Bhubezi/
 ├── backend/               # The API (FastAPI); see backend/CONTEXT.md
 │   ├── bhubezi_api/       # Routes, models, security, database
 │   └── tests/             # pytest, against a real MongoDB
-├── ops/CONTEXT.md         # Deploy, CI, environment, monitoring, runbook
+├── ops/                   # Deploy, CI, monitoring; see ops/CONTEXT.md
+│   ├── scripts/           # ship, prod-check, design-check, signals (work without Claude)
+│   ├── design-baseline/   # Accepted design differences from the original, per screen
+│   └── learnings.md       # What broke, why, and the rule that prevents it
+├── .claude/               # Project skills (ship, prod-check, design-check, add-endpoint, retro)
 ├── api/index.py           # Vercel entry point for the API
 ├── vercel.json            # Build, routing and security headers
 └── docs/                  # Product, domain, history, screenshots; see docs/CONTEXT.md

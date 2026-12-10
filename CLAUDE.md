@@ -27,14 +27,19 @@ own `CONTEXT.md`. Read only the one your task needs.
 
 | Task | Go to | Read | Skills |
 |------|-------|------|--------|
-| Change a screen, style or client behaviour | `frontend/` | `frontend/CONTEXT.md` | `/run`, `design:accessibility-review` |
-| Add or change an API endpoint or data rule | `backend/` | `backend/CONTEXT.md` | `/security-review` |
-| A feature that spans app and API | `backend/` first, then `frontend/` | both `CONTEXT.md` files | `/code-review` |
-| Deploy, CI, env vars, monitoring, production checks | `ops/` | `ops/CONTEXT.md` | — |
+| Change a screen, style or client behaviour | `frontend/` | `frontend/CONTEXT.md` | `design-check`, `/run`, `design:accessibility-review` |
+| Add or change an API endpoint or data rule | `backend/` | `backend/CONTEXT.md` | `add-endpoint`, `/security-review` |
+| A feature that spans app and API | `backend/` first, then `frontend/` | both `CONTEXT.md` files | `add-endpoint`, `design-check`, `/code-review` |
+| Ship a finished PR to production | `ops/` | `ops/CONTEXT.md` | `ship` |
+| Is production healthy? Deploy, CI, env vars, monitoring | `ops/` | `ops/CONTEXT.md` | `prod-check` |
+| Finish a task: record what broke and the rule that prevents it | `ops/learnings.md` | the `CONTEXT.md` the rule belongs in | `retro` |
 | Understand the product or the taxi world | `docs/` | `docs/CONTEXT.md` | — |
 | Record a fix, proof or limit | `AUDIT.md` | `docs/CONTEXT.md` | — |
 
-Skills are used only if the session offers them.
+Project skills (`ship`, `prod-check`, `design-check`, `add-endpoint`, `retro`) live in
+`.claude/skills/<name>/SKILL.md`. The scripts they run are in `ops/scripts/` and also
+work without Claude (`add-endpoint` is a code pattern, with no script). Other skills
+are used only if the session offers them.
 
 ## Never break these
 
@@ -88,5 +93,6 @@ Ask first, even under this rule:
 
 The `CONTEXT.md` files are working notes. When a task teaches you something the next
 session needs, such as a gotcha, a new rule or a moved file, add it to the right
-`CONTEXT.md` in the same PR. Keep each one to about a page. When a workspace or a kind
+`CONTEXT.md` in the same PR. At the end of a task, run the `retro` skill: it records
+what broke, why and the rule in `ops/learnings.md`. Keep each one to about a page. When a workspace or a kind
 of task is added, add a row to the routing table above.
