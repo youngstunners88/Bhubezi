@@ -18,6 +18,16 @@ package is `bhubezi_api/`. `main.py` exports `app`, and Vercel loads it through
   `MONGO_URL` are all accepted; the first one set wins.
 - `seed.py` and `reference_data.py`: ranks and routes, seeded with fixed-id upserts, so
   cold starts never create duplicates.
+- `erasure.py`: `erase_user`, the **only** code that deletes a person, and
+  `USER_REFERENCES`, every collection the app writes with its user-id fields.
+  `tests/test_erasure.py` fails if a collection is missing from it or a uid survives.
+- `media.py`: the media store. `get_media()` gives `BlobMediaStore` when
+  `BLOB_READ_WRITE_TOKEN` is set, else `MongoMediaStore` (legacy bytes in `images`).
+  Tests use `FakeMediaStore` through `set_media`. Never write media anywhere else.
+- `identity.py`: the identity channel (recovery codes now, SMS later behind the same
+  interface) and the `auth_events` audit log (hashed IP, 180-day TTL, no secrets).
+- `testaccounts.py`: journey accounts marked by `X-Bhubezi-E2E`, the sweeper and the
+  `stale_test_accounts` count in `/api/health`.
 - `monitoring.py`: Sentry. It is off unless `SENTRY_DSN` is set, and sends no bodies,
   user details or query values.
 
@@ -33,8 +43,12 @@ package is `bhubezi_api/`. `main.py` exports `app`, and Vercel loads it through
 - **Points** are awarded only on the server, with cooldowns.
 - **Moderation:** a post with a link gets a 422. Explicit words suspend the account for
   13 days.
-- **Account deletion:** `DELETE /api/auth/me` (password required) removes the person's
-  data. Answers they gave stay, credited to "Former member".
+- **Account deletion:** `DELETE /api/auth/me` (password required) calls
+  `erasure.erase_user`. Answers they gave stay, credited to "Former member"; vouches
+  keep counting but no longer name them.
+- **Password reset:** `POST /api/auth/password-reset` with the recovery code. Like
+  register and login it has no bearer token: the code is the proof. It answers the
+  same for an unknown phone and a wrong code, and locks a phone after 5 wrong codes.
 
 ## Rules for code
 
@@ -59,6 +73,10 @@ package is `bhubezi_api/`. `main.py` exports `app`, and Vercel loads it through
 - FastAPI 0.166 wraps included routers lazily, so count endpoints with
   `app.openapi()["paths"]`, not `app.routes`.
 - `reset_for_tests` refuses any database whose name doesn't end in `_test`.
+- `testaccounts.LEGACY_CUTOFF` must be in the past when it ships: a future cutoff
+  would erase live journey accounts in the middle of a run (a test guards it).
+- A new collection must be added to `erasure.USER_REFERENCES` and to the list in
+  `db.reset_for_tests`, or `test_erasure.py` fails.
 
 ## Checks
 

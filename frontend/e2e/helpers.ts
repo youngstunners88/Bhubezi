@@ -20,8 +20,23 @@ export function collectDialogs(page: Page): string[] {
   return seen;
 }
 
+/**
+ * Mark the account this journey registers as a test account, so the API erases it two
+ * hours later even if the journey crashes before its own clean-up. The secret goes only
+ * to the app's own register call (never to map tiles or other hosts), and only when
+ * E2E_SECRET is set; without it the account is normal and `afterEach` deletes it.
+ */
+export async function markAsTestAccount(page: Page) {
+  const secret = process.env.E2E_SECRET;
+  if (!secret) return;
+  await page.route('**/api/auth/register', route =>
+    route.continue({ headers: { ...route.request().headers(), 'x-bhubezi-e2e': secret } }),
+  );
+}
+
 /** Onboarding from the role screen up to (but not including) the selfie submit. */
 export async function registerDetails(page: Page, role: 'PASSENGER' | 'DRIVER' | 'MARSHAL', phone: string) {
+  await markAsTestAccount(page);
   await page.goto('/');
   await expect(page.getByText('WHO ARE YOU?')).toBeVisible();
   await page.getByRole('button', { name: new RegExp(`^${role}`) }).click();

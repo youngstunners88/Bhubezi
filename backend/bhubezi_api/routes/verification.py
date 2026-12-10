@@ -19,7 +19,7 @@ from ..util import utcnow
 
 router = APIRouter(prefix="/api/verification", tags=["verification"])
 
-USER_PROJECTION = {"_id": 0, "password_hash": 0, "phone": 0}
+USER_PROJECTION = {"_id": 0, "password_hash": 0, "phone": 0, "recovery_code_hash": 0}
 
 
 class ReviewRequest(Api):

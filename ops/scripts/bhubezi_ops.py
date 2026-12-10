@@ -181,15 +181,23 @@ class Check:
 
 
 def check_health(url: str = PRODUCTION_URL, attempts: int = 5, wait: float = 6) -> Check:
-    """GET /api/health until it reports "database":"ok" (retries cover a cold start)."""
+    """GET /api/health until it reports "database":"ok" and no stale test accounts.
+
+    Retries cover a cold start, and each call lets the API sweep expired journey
+    accounts (20 at a time), so a backlog clears within the attempts.
+    """
     last = ""
     for attempt in range(1, attempts + 1):
         status, data = http_json(f"{url}/api/health", timeout=30)
-        if status == 200 and isinstance(data, dict) and data.get("database") == "ok":
+        healthy = status == 200 and isinstance(data, dict) and data.get("database") == "ok"
+        stale = data.get("stale_test_accounts") if isinstance(data, dict) else None
+        if healthy and not stale:  # 0, or absent on a deployment older than the lifecycle guard
             return Check("health", True, f"{url}/api/health → {json.dumps(data, separators=(',', ':'))}")
         last = f"HTTP {status}: {json.dumps(data) if isinstance(data, dict) else str(data)[:200]}"
         if attempt < attempts:
             time.sleep(wait)
+    if "stale_test_accounts" in last:
+        return Check("health", False, f"{url}/api/health reports journey accounts past their expiry ({last})")
     return Check("health", False, f'{url}/api/health never reported "database":"ok" ({last})')
 
 

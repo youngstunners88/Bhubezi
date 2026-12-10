@@ -66,8 +66,11 @@ Rules:
 - A new module must be added to the tuple in `main.py` (`for module in (...)`).
 - A new collection with a lookup key gets an index in `db.ensure_indexes`.
 - **Personal data:** if the endpoint stores something tied to a person, delete or
-  anonymise it in `DELETE /api/auth/me` (`routes/auth.py`, `delete_account`), and
-  extend `test_delete_account_removes_personal_data`.
+  anonymise it in `erasure.erase_user` (the only code that deletes a person), list the
+  collection and field in `erasure.USER_REFERENCES`, and add the write to
+  `tests/test_erasure.py::test_erase_user_leaves_nothing_in_any_collection`.
+- **Media:** store photos and audio only through `media.get_media().put(...)`; never
+  write bytes to MongoDB. Sensitive media uses `private=True`.
 - If the app should see the data on its next poll, add it to the snapshot
   (`routes/network.py`) and to `Snapshot` in `frontend/src/lib/api.ts`.
 

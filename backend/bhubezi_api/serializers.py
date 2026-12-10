@@ -25,7 +25,7 @@ from .util import new_id
 POINTS_LOG_SIZE = 50
 
 # Never load credentials or phone numbers when we only need to display someone.
-PEOPLE_PROJECTION = {"_id": 0, "password_hash": 0, "phone": 0}
+PEOPLE_PROJECTION = {"_id": 0, "password_hash": 0, "phone": 0, "recovery_code_hash": 0}
 
 
 async def load_people(ids) -> dict[str, dict]:
@@ -99,6 +99,7 @@ def own_profile(user: dict) -> UserProfile:
         current_streak=int(user.get("current_streak") or 0),
         average_rating=profile.average_rating,
         review_count=profile.review_count,
+        has_recovery_code=bool(user.get("recovery_code_hash")),
     )
 
 

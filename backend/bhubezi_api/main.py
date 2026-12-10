@@ -19,6 +19,7 @@ from .monitoring import init_monitoring
 from .routes import auth, comms, feedback, images, network, pings, social, verification
 from .security import AuthNotConfigured
 from .seed import seed_reference_data
+from .testaccounts import count_stale, sweep_if_due
 
 logger = logging.getLogger("bhubezi.api")
 
@@ -80,8 +81,8 @@ def create_app() -> FastAPI:
             CORSMiddleware,
             allow_origins=list(settings.cors_origins),
             allow_credentials=False,  # bearer tokens, not cookies
-            allow_methods=["GET", "POST", "PUT"],
-            allow_headers=["Authorization", "Content-Type"],
+            allow_methods=["GET", "POST", "PUT", "DELETE"],
+            allow_headers=["Authorization", "Content-Type", "X-Bhubezi-E2E"],
         )
     app.add_middleware(SecurityHeadersMiddleware)
 
@@ -114,12 +115,22 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health", tags=["health"], include_in_schema=False)
     async def health():
-        return {
+        database_ok = get_settings().database_configured and await ping()
+        body = {
             "status": "ok",
             "service": "bhubezi-api",
             "version": __version__,
-            "database": "ok" if get_settings().database_configured and await ping() else "unavailable",
+            "database": "ok" if database_ok else "unavailable",
         }
+        if database_ok:
+            # Journey accounts past their expiry. prod-check fails when this is above 0.
+            try:
+                db = get_db()
+                await sweep_if_due(db)
+                body["stale_test_accounts"] = await count_stale(db)
+            except PyMongoError:
+                body["stale_test_accounts"] = None
+        return body
 
     for module in (auth, comms, verification, network, pings, social, feedback, images):
         app.include_router(module.router)

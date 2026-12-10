@@ -1,15 +1,17 @@
-"""Accounts: register, sign in, profile photo, password change, account deletion."""
+"""Accounts: register, sign in, profile photo, password change and reset, account deletion."""
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from bson import Binary
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pymongo.errors import DuplicateKeyError
 
 from ..config import get_settings
 from ..db import get_db
+from ..erasure import erase_user
+from ..identity import audit, get_channel
+from ..media import get_media
 from ..models import (
     MAX_NAME,
     AccountDeleteRequest,
@@ -17,6 +19,9 @@ from ..models import (
     LoginRequest,
     Message,
     PasswordChangeRequest,
+    PasswordResetRequest,
+    RecoveryCodeRequest,
+    RecoveryCodeResponse,
     RegisterRequest,
     TokenResponse,
     UserProfile,
@@ -35,6 +40,7 @@ from ..security import (
     verify_password,
 )
 from ..serializers import own_profile
+from ..testaccounts import is_test_registration, sweep_if_due, test_account_fields
 from ..util import clean_text, new_id, normalize_sa_phone, utcnow
 
 router = APIRouter(prefix="/api", tags=["auth"])
@@ -48,12 +54,12 @@ def _require_auth_configured() -> None:
         raise HTTPException(status_code=503, detail=SIGN_IN_DISABLED)
 
 
-def _token_response(user: dict) -> TokenResponse:
+def _token_response(user: dict, recovery_code: str | None = None) -> TokenResponse:
     try:
         token = create_access_token(user["id"], user.get("password_changed_at") or utcnow())
     except AuthNotConfigured as exc:
         raise HTTPException(status_code=503, detail=SIGN_IN_DISABLED) from exc
-    return TokenResponse(access_token=token, user=own_profile(user))
+    return TokenResponse(access_token=token, user=own_profile(user), recovery_code=recovery_code)
 
 
 def _reject_if_suspended(user: dict) -> None:
@@ -119,11 +125,19 @@ async def register(payload: RegisterRequest, request: Request):
         "review_count": 0,
         "rating_total": 0,
     }
+    if is_test_registration(request):
+        user.update(test_account_fields(now))
     try:
         await db.users.insert_one(user)
     except DuplicateKeyError as exc:
         raise HTTPException(status_code=400, detail="This phone number already has an account. Please sign in.") from exc
-    return _token_response(user)
+    # The recovery code is shown once, right after sign-up, and stored only as a hash.
+    code = await get_channel().issue(user, "recovery")
+    await audit(request, "recovery_issued", user["id"])
+    stored = await db.users.find_one({"id": user["id"]}, {"_id": 0, "recovery_code_hash": 1})
+    user["recovery_code_hash"] = (stored or {}).get("recovery_code_hash")
+    await sweep_if_due(db)
+    return _token_response(user, code)
 
 
 @router.post("/auth/login", response_model=TokenResponse)
@@ -183,11 +197,7 @@ async def upload_profile_image(
     content_type, raw = decode_image(payload.image)
     now = utcnow()
     db = get_db()
-    await db.images.update_one(
-        {"_id": f"avatar:{user['id']}"},
-        {"$set": {"content_type": content_type, "data": Binary(raw), "updated_at": now}},
-        upsert=True,
-    )
+    await get_media().put(f"avatar:{user['id']}", raw, content_type)
     changes: dict = {"avatar_updated_at": now}
     if user["role"] == "driver" and user.get("verification_status") in ("not_submitted", "rejected"):
         changes["verification_status"] = "pending"
@@ -220,9 +230,7 @@ async def delete_account(
 ):
     """Delete the account and the personal data tied to it (POPIA: the right to erasure).
 
-    Removed: the profile and photo, the user's pings, posts (with their photos and voice
-    notes), chat messages, suggestions, and reviews written by or about them. Community
-    answers they gave stay, but no longer name them. Likes and trip acceptances are dropped.
+    The work is done by `erasure.erase_user`, the only code that deletes a person.
     """
     await limit_user(request, "delete-account", user["id"], max_events=5, window_seconds=3600)
     db = get_db()
@@ -230,20 +238,66 @@ async def delete_account(
     if not stored or not await verify_password(payload.password, stored.get("password_hash") or ""):
         raise HTTPException(status_code=403, detail="Your password is incorrect")
 
-    uid = user["id"]
-    post_ids = [doc["id"] async for doc in db.posts.find({"author_id": uid}, {"id": 1})]
-    media_suffixes = ("", ":front", ":back", ":side")
-    media_ids = [f"post:{pid}{suffix}" for pid in post_ids for suffix in media_suffixes] + [f"voice:{pid}" for pid in post_ids]
-    await db.images.delete_many({"_id": {"$in": [f"avatar:{uid}", *media_ids]}})
-    await db.posts.delete_many({"author_id": uid})
-    await db.posts.update_many({"liked_by": uid}, {"$pull": {"liked_by": uid}, "$inc": {"likes": -1}})
-    await db.pings.delete_many({"passenger_id": uid})
-    await db.pings.update_many({"accepted_driver_ids": uid}, {"$pull": {"accepted_driver_ids": uid}})
-    await db.messages.delete_many({"sender_id": uid})
-    await db.suggestions.delete_many({"user_id": uid})
-    await db.reviews.delete_many({"$or": [{"reviewer_id": uid}, {"target_id": uid}]})
-    await db.faqs.delete_many({"author_id": uid, "answer": None})
-    await db.faqs.update_many({"answered_by_id": uid}, {"$set": {"answered_by": "Former member", "answered_by_id": None}})
-    await db.faqs.update_many({"verified_by": uid}, {"$pull": {"verified_by": uid}})
-    await db.users.delete_one({"id": uid})
+    await erase_user(db, get_media(), user["id"])
     return Message(message="Your account and personal data have been deleted.")
+
+
+@router.post("/auth/recovery-code", response_model=RecoveryCodeResponse)
+async def new_recovery_code(
+    payload: RecoveryCodeRequest,
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """Replace the recovery code. Needs the password, so a stolen session alone cannot do it."""
+    await limit_user(request, "recovery-code", user["id"], max_events=5, window_seconds=3600)
+    db = get_db()
+    stored = await db.users.find_one({"id": user["id"]}, {"password_hash": 1})
+    if not stored or not await verify_password(payload.password, stored.get("password_hash") or ""):
+        raise HTTPException(status_code=403, detail="Your password is incorrect")
+    code = await get_channel().issue(user, "recovery")
+    await audit(request, "recovery_issued", user["id"])
+    return RecoveryCodeResponse(recovery_code=code)
+
+
+RESET_FAILED = "Invalid phone number or recovery code"
+
+
+@router.post("/auth/password-reset", response_model=TokenResponse)
+async def reset_password(payload: PasswordResetRequest, request: Request):
+    """Forgot password: the recovery code proves who you are (it replaces the bearer token).
+
+    Limited per connection and per phone; 5 wrong codes lock that phone for an hour.
+    Unknown phones and wrong codes get the same answer in the same time. Success sets a
+    new password, signs out every other session and issues a fresh recovery code.
+    """
+    _require_auth_configured()
+    if not await limiter.allowed(f"reset:{client_ip(request)}", 10, 3600):
+        raise HTTPException(status_code=429, detail="Too many reset attempts. Try again later.", headers={"Retry-After": "3600"})
+    try:
+        phone = normalize_sa_phone(payload.phone)
+    except ValueError:
+        phone = ""
+    if phone and await limiter.blocked(f"reset-fail:{phone}", 5, 3600):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many wrong codes for this number. Try again in an hour.",
+            headers={"Retry-After": "3600"},
+        )
+
+    db = get_db()
+    user = await db.users.find_one({"phone": phone}, {"_id": 0}) if phone else None
+    if not await get_channel().verify(user, "recovery", payload.secret):
+        if phone:
+            await limiter.allowed(f"reset-fail:{phone}", 5, 3600)
+        await audit(request, "reset_failed", user["id"] if user else None)
+        raise HTTPException(status_code=401, detail=RESET_FAILED)
+    _reject_if_suspended(user)
+
+    now = utcnow()
+    new_hash = await hash_password(payload.new_password)
+    await db.users.update_one({"id": user["id"]}, {"$set": {"password_hash": new_hash, "password_changed_at": now}})
+    await audit(request, "reset_succeeded", user["id"])
+    code = await get_channel().issue(user, "recovery")
+    await audit(request, "recovery_issued", user["id"])
+    fresh = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 0})
+    return _token_response(fresh or {**user, "password_changed_at": now}, code)
