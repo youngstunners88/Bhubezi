@@ -16,16 +16,22 @@ TESTS = pathlib.Path(__file__).parent
 
 
 def test_every_endpoint_is_exercised_by_a_test():
-    """Adding an endpoint without a test fails the build."""
+    """Adding an endpoint without a test fails the build.
+
+    Each method of each path must be called with that method on that exact path, for
+    example `.put(f"/api/posts/{post['id']}"` for PUT /api/posts/{post_id}. A longer
+    path that only starts with it (/api/posts/{id}/like) does not count.
+    """
     source = "\n".join(p.read_text() for p in TESTS.glob("test_*.py") if p.name != "test_platform.py")
     source += (TESTS / "conftest.py").read_text()
+    segment = r"(?:\{[^}]*\}|[^/\s\"'?{}])+"  # a path parameter: a literal or an f-string {expression}
     missing = []
     for path, operations in create_app().openapi()["paths"].items():
-        # /api/pings/{ping_id}/accept -> regex that matches the f-string or literal used in tests
-        pattern = re.escape(path)
-        pattern = re.sub(r"\\\{[a-z_]+\\\}", lambda _: r"[^/\s]+", pattern)
-        if not re.search(pattern, source):
-            missing.append(f"{','.join(operations).upper()} {path}")
+        pattern = re.sub(r"\\\{[a-z_]+\\\}", lambda _: segment, re.escape(path))
+        for method in operations:
+            call = rf"(?:\.{method}\(|\.request\(\s*[\"']{method.upper()}[\"']\s*,)\s*f?[\"']{pattern}(?=[\"'?])"
+            if not re.search(call, source):
+                missing.append(f"{method.upper()} {path}")
     assert missing == []
 
 

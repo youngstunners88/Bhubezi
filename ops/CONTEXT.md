@@ -1,6 +1,25 @@
 # Ops workspace
 
-How Bhubezi is built, deployed, configured and watched. This folder holds only this note.
+How Bhubezi is built, deployed, configured and watched. This folder holds this note,
+the ops scripts, the design baseline and the learnings log:
+
+- `scripts/`: standard-library Python (3.11+) that works with or without Claude. Tokens
+  come only from the environment (`VERCEL`, `SENTRY_TOKEN`, `gh`'s login) and are never
+  printed. CI lints them with the backend's ruff rules.
+  - `ship.py <pr>`: the standing rule. Waits for CI and Vercel, merges only if clear,
+    waits for production, then checks it. `--dry-run` never merges.
+  - `prod_check.py`: health, the journeys and new Sentry issues for the live release.
+  - `design_check.py` (with `design-capture.mjs`): the protected screens against the
+    original at 375×812.
+  - `signals.py --pr N` or `--days 7`: failed CI, review comments, new Sentry issues and
+    recent learnings, for a retro or the weekly review.
+  - `bhubezi_ops.py`: shared helpers (GitHub REST via `gh api`, Vercel, Sentry).
+- `design-baseline/`: one mask per protected screen of the pixels accepted to differ
+  from the original, and `accepted.json` with the reasons. Changing them needs the
+  owner's approval.
+- `learnings.md`: dated lessons (what broke, why, the rule, where the rule lives). The
+  `retro` skill adds to it.
+
 The files it covers sit where their tools expect them:
 
 - `vercel.json`: the build (`frontend/` → `frontend/dist`), the `/api` rewrite, the SPA
@@ -28,20 +47,28 @@ The files it covers sit where their tools expect them:
 
 ## Runbook
 
-1. **After every production deploy:** check that
+1. **To ship a PR,** run `python3 ops/scripts/ship.py <pr>` (the `ship` skill). It does
+   steps 2 and 3 for you after the merge.
+2. **After every production deploy:** check that
    `https://bhubezi-chi.vercel.app/api/health` returns `"database":"ok"`. If it reports
-   `"unavailable"`, the Mongo variable is missing or wrong.
-2. **For user-flow changes,** run the journeys from `frontend/`:
+   `"unavailable"`, the Mongo variable is missing or wrong. `python3 ops/scripts/prod_check.py`
+   checks it, runs the journeys and lists new Sentry issues (the `prod-check` skill).
+3. **For user-flow changes,** run the journeys from `frontend/`:
    `BHUBEZI_URL=https://bhubezi-chi.vercel.app npm run e2e -- --trace off`.
-3. **To run the journeys against a protected preview,** create a temporary *protection
+4. **To run the journeys against a protected preview,** create a temporary *protection
    bypass for automation* through the Vercel API. Pass it as
    `VERCEL_AUTOMATION_BYPASS_SECRET`, wait about 75 s for it to take effect, then revoke
    it when done. Never print it or commit it.
-4. **If production breaks after a merge,** say so at once. Fix forward, or revert the
+5. **If production breaks after a merge,** say so at once. Fix forward, or revert the
    merge commit with a new PR, then check again.
-5. **Leftover test accounts:** older journey runs left accounts named `E2E ...`. In
+6. **Leftover test accounts:** older journey runs left accounts named `E2E ...`. In
    Atlas, the filter `{ "name": { "$regex": "^E2E " } }` finds them. Deleting them is
    the owner's call.
+7. **Lighthouse from a cloud session:** Chrome must be told about the proxy, as in
+   `--chrome-flags="--headless --no-sandbox --proxy-server=$HTTPS_PROXY"`.
+8. **A cloud session starts** with `.claude/hooks/session-start.sh`. It installs the
+   backend venv and `npm ci` in `frontend/` (only when their manifests change). It
+   never starts MongoDB; pytest runs in CI.
 
 ## Vercel limits
 

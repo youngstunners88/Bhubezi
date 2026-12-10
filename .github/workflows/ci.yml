@@ -31,6 +31,8 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
       - run: pip install -r requirements-dev.txt pip-audit
       - run: ruff check . && ruff format --check .
+      # The ops scripts (ship, prod-check, design-check, signals) follow the backend's rules.
+      - run: ruff check --config pyproject.toml ../ops/scripts && ruff format --config pyproject.toml --check ../ops/scripts
       - run: pytest -q
         env:
           MONGODB_URI: mongodb://127.0.0.1:27017

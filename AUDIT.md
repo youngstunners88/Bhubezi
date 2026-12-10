@@ -19,7 +19,7 @@ same change; this file replaces them.
 | Lighthouse mobile, local build (onboarding screen) | Performance 92, Accessibility 100 (uncompressed static server) | — |
 | First contentful paint | Fixed. The original never recorded one: every screen faded in from `opacity: 0`, which Chrome does not count. Entrance animations now start at 0.01, which looks the same. | `src/index.css` |
 | Before/after screenshots at 375 px | Same look; see section 5 | `docs/screenshots/` |
-| pytest (86 tests, every endpoint) | Pass in CI against a throwaway MongoDB 7 (`.github/workflows/ci.yml`), on every push | `backend/tests/` |
+| pytest (92 tests, every method of every endpoint) | Pass in CI against a throwaway MongoDB 7 (`.github/workflows/ci.yml`), on every push | `backend/tests/` |
 | Playwright journeys (passenger, driver, marshal) at 375 px | **3/3 pass on the live Vercel preview** against the real Atlas database (10 Dec 2026) | `frontend/e2e/` |
 | Lighthouse mobile, live Vercel preview | **Performance 99, Accessibility 100**, Best practices 89. The 89 comes only from Vercel's preview toolbar script, which the CSP blocks; production does not load it. FCP 1.5 s, LCP 1.8 s, TBT 90 ms, CLS 0 | — |
 
@@ -147,12 +147,15 @@ after a deploy), a lazy-loaded map (done).
 
 Screens were captured at 375 × 812 from both builds, with the same data, and compared
 pixel by pixel (2 % fuzz). The images in `docs/screenshots/` are before | after | diff.
+Since 10 Dec 2026 `python3 ops/scripts/design_check.py` (the `design-check` skill) does
+this on demand. It reproduces every count below, and the marshal screen now matches
+at 213 pixels. Any difference outside the accepted masks in `ops/design-baseline/` fails it.
 
 | Screen | Pixels changed | Why |
 |---|---|---|
 | Feedback hub | 0 | — |
 | Passenger, Driver, Tavern | 213 (0.07 %) | The header's role-switch icon is now Sign out |
-| Marshal | 463 (0.15 %) | Same header icon, plus small differences in the data shown |
+| Marshal | 213 (0.07 %) | Same header icon (463 in the first comparison, which also had small differences in the data shown) |
 | Leaderboard | 2,821 (0.9 %) | "WEEKLY SPOTLIGHT" became "SPOTLIGHT", and titles come from real points; the data is not weekly |
 | Onboarding step 1 | 31 % | Same styling; the required SIGN IN button makes the centred column taller, so everything sits about 40 px higher |
 | Onboarding step 2 | 27 % | Same styling; the required PHONE and PASSWORD fields |
@@ -207,5 +210,35 @@ Left:
 
 `CLAUDE.md` says what the project is and where each task goes. Each workspace
 (`frontend/`, `backend/`, `ops/`, `docs/`) has a short `CONTEXT.md` with its rules,
-gotchas and checks. The launch brief and the rebrand log moved to `docs/history/`, and the
+gotchas and checks. The project skills and the learning loop are in §9. The launch brief and the rebrand log moved to `docs/history/`, and the
 taxi-industry notes to `docs/domain/`.
+
+## 9. Layer 3: project skills and the learning loop (10 Dec 2026)
+
+Layer 1 is `CLAUDE.md` and Layer 2 is a `CONTEXT.md` per workspace. Layer 3 adds skills
+that carry out the routine work, and a loop that feeds results back into the context
+and the tests. Each skill is `.claude/skills/<name>/SKILL.md`. Its script in
+`ops/scripts/` is standard-library Python that also works without Claude, and reads
+tokens only from the environment.
+
+| Part | What it does | How it was proved |
+|---|---|---|
+| `ship` (`ship.py`) | The standing rule: waits for CI and the Vercel preview, stops on anything red or pending, merges at the judged SHA, waits until production serves it, then runs the production checks | It judged a real failed commit (555cb1f, Vercel failure) red and f004dcd green, refused the merged PR #3, then shipped its own PR (the one that added it) |
+| `prod-check` (`prod_check.py`) | Health, the three journeys (they delete their accounts) and new Sentry issues for the release production serves | Against production at ef1d366: health ok, journeys 3/3, 0 new Sentry issues. Pointed at release 3.0.0 it failed and listed BHUBEZI-1; with no token it failed rather than passing |
+| `design-check` (`design_check.py`, `design-capture.mjs`) | The eight protected screens of both builds at 375×812 with the same data, fixed clock and no network; fails on any pixel outside the accepted masks | 8/8 pass against a fresh build, with the §5 counts reproduced. Changing the header to `bg-yellow-300` failed passenger and tavern (22,272 new pixels) and passed onboarding |
+| `add-endpoint` | Model, route, auth, `await limit_user(...)`, moderation, account-deletion cleanup, and tests for success, not-allowed, not-owner and bad input | Dry run in a throwaway worktree with `PUT /api/posts/{post_id}` (not committed). Lint was clean and the tests were collected. It also found a gap, below |
+| `retro` (`signals.py`) | Records what broke, why and the rule: the rule goes in a test, skill or `CONTEXT.md`, and a dated entry goes in `ops/learnings.md` | Used on the gap below. `signals.py --pr 1` found the launch's failed Vercel build; `--days 7` lists the week's CI, comments, Sentry issues and learnings |
+| `ops/learnings.md` | The lessons log, seeded with eight launch lessons | Each entry names where its rule now lives |
+| Session-start hook (`.claude/hooks/session-start.sh`) | Installs the backend venv and runs `npm ci` in `frontend/`, only when their manifests change; it never starts MongoDB | First run 15 s; second run skipped both (0.01 s); touching each manifest re-ran only its install |
+| CI | Lints `ops/scripts/` with the backend's ruff rules | The backend job |
+
+**Gap found and closed.** `test_every_endpoint_is_exercised_by_a_test` passed for the
+untested dry-run endpoint, because it matched paths as prefixes and ignored methods
+(`/api/posts/{id}/like` "covered" `PUT /api/posts/{id}`). It now requires a call with
+the same method on the exact path. All 32 operations pass the stricter check, and the
+untested endpoint failed it.
+
+**Not built yet:** the weekly review, a scheduled task that reads `signals.py --days 7`
+and opens a PR improving a `CONTEXT.md`, a skill or a test. It needs the owner's yes
+first, because it is a recurring task with Sentry access. Product-level learning (wait
+times, busy-rank alerts, fare checks) waits on an owner decision.

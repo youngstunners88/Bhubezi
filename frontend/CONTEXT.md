@@ -40,7 +40,10 @@ Taxi yellow, black borders with hard shadows, heavy black italic caps, and the v
 "SHO!" and "WOZA NABANGANE BAKHO". At 375 px the screens must match the original. To
 see the original, run `git show deff43b:app/src/components/<File>.tsx`. Before-and-after
 comparisons are in `docs/screenshots/`. Never change a colour, font, radius, border or
-shadow without the owner's approval.
+shadow without the owner's approval. The `design-check` skill
+(`python3 ops/scripts/design_check.py`) proves it. It screenshots the eight protected
+screens of both builds with the same data and fails on any difference outside the
+accepted masks in `ops/design-baseline/`.
 
 ## Rules
 
@@ -48,6 +51,8 @@ shadow without the owner's approval.
 - Add a runtime dependency only with a clear reason. The app has to work on low data.
 - A GPS request goes out only when the person turns tracking on, and only one at a time.
 - Hooks follow eslint `react-hooks` v7. Clean up listeners and recorders on unmount.
+- Entrance animations start at `opacity: 0.01`, never 0: Chrome records no first
+  contentful paint for content revealed only from opacity 0 (Lighthouse NO_FCP).
 
 ## Checks
 
@@ -56,7 +61,9 @@ npm run typecheck && npm run lint && npm run build && npm audit --audit-level=hi
 ```
 
 The journeys run against a deployed URL, at 375×812 with a Johannesburg location. Each
-journey deletes the account it creates.
+journey deletes the account it creates. Assert on controls that are always on screen:
+the comms tabs only render while the comms panel is open. New drivers and marshals
+start unverified (`VERIFICATION PENDING`, `LEGITIMACY PENDING`).
 
 ```bash
 BHUBEZI_URL=<deployed url> npm run e2e -- --trace off
@@ -67,5 +74,5 @@ set `VERCEL_AUTOMATION_BYPASS_SECRET` (see `ops/CONTEXT.md`).
 
 ## Good work here
 
-It looks identical at 375 px, and all four checks are clean. A change to a user flow
-passes the journeys. Anything the app shows comes from the server, never from mock data.
+It looks identical at 375 px (`design-check` passes), and all four checks are clean. A
+change to a user flow passes the journeys. Anything the app shows comes from the server, never from mock data.

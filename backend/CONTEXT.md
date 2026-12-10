@@ -23,9 +23,10 @@ package is `bhubezi_api/`. `main.py` exports `app`, and Vercel loads it through
 
 ## Rules of the domain
 
-- **Trust:** two kinds of people can verify drivers: admins (`ADMIN_PHONES`) and
-  marshals with 3 vouches from verified drivers. Verified drivers vouch for marshals.
-  Fares can be edited by verified drivers, legitimate marshals and admins.
+- **Trust:** passengers register verified; drivers and marshals register unverified.
+  Admins (`ADMIN_PHONES`) and marshals with 3 vouches from verified drivers can verify
+  drivers. Verified drivers vouch for marshals. Fares can be edited by verified
+  drivers, legitimate marshals and admins.
 - **Comms:** passengers read and write the `passengers` channel only. Drivers and
   marshals use all three channels. Alerts come only from drivers and marshals, and
   everyone can see them.
@@ -38,8 +39,11 @@ package is `bhubezi_api/`. `main.py` exports `app`, and Vercel loads it through
 ## Rules for code
 
 - Every endpoint that changes data requires auth. Every endpoint has a test:
-  `test_platform.py::test_every_endpoint_is_exercised_by_a_test` fails the build if
-  one is missing. Test the not-allowed, not-owner and bad-input cases as well.
+  `test_platform.py::test_every_endpoint_is_exercised_by_a_test` fails the build unless
+  each method of each path is called with that method on that exact path. Test the
+  not-allowed, not-owner and bad-input cases as well. The `add-endpoint` skill has the
+  full pattern. The guard needs no database:
+  `.venv/bin/pytest --noconftest tests/test_platform.py::test_every_endpoint_is_exercised_by_a_test`.
 - Rate-limit writes with `await limit_user(...)`. The limiter lives in MongoDB
   (`rate_limits`, with hashed keys and a TTL). If the database is down, it falls back
   to in-memory counts.

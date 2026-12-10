@@ -1,0 +1,11 @@
+{
+  "_about": "Accepted differences from the original design (app/ at deff43b) at 375x812, 2 % fuzz. Each <screen>.png beside this file is the mask of pixels allowed to differ (dilated by 2 px). Same reasons as AUDIT.md section 5. Changing a mask needs the owner's approval.",
+  "onboarding-1": {"changedPixels": 95271, "why": "Same styling; the required SIGN IN button makes the centred column taller, so everything sits about 40 px higher."},
+  "onboarding-2": {"changedPixels": 82428, "why": "Same styling; the required PHONE and PASSWORD fields."},
+  "passenger": {"changedPixels": 213, "why": "The header's role-switch icon is now Sign out."},
+  "driver": {"changedPixels": 213, "why": "The header's role-switch icon is now Sign out."},
+  "marshal": {"changedPixels": 213, "why": "The header's role-switch icon is now Sign out."},
+  "tavern": {"changedPixels": 213, "why": "The header's role-switch icon is now Sign out."},
+  "leaderboard": {"changedPixels": 2821, "why": "Header icon; WEEKLY SPOTLIGHT became SPOTLIGHT, and titles come from real points (the data is not weekly)."},
+  "feedback": {"changedPixels": 0, "why": "No difference."}
+}
