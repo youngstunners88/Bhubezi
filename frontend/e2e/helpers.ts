@@ -43,3 +43,14 @@ export async function closeGuide(page: Page) {
     await next.click();
   }
 }
+
+/** Remove the account a journey created, so test runs leave nothing behind. */
+export async function deleteOwnAccount(page: Page) {
+  const token = await page.evaluate(() => localStorage.getItem('bhubezi_token')).catch(() => null);
+  if (!token) return;
+  const res = await page.request.delete('/api/auth/me', {
+    data: { password: PASSWORD },
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(res.status(), 'test account deleted').toBe(200);
+}

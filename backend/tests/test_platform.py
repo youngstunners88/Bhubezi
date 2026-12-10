@@ -99,6 +99,34 @@ def test_rate_limiter_window():
     assert limiter.allowed("other", 3, 60)
 
 
+async def test_shared_limiter_counts_across_instances(database):
+    """Two instances share one count: the limit is global, not per function instance."""
+    first, second = security.SharedLimiter(), security.SharedLimiter()
+    assert await first.allowed("shared-key", 2, 60)
+    assert await second.allowed("shared-key", 2, 60)
+    assert not await first.allowed("shared-key", 2, 60)
+    assert await second.blocked("shared-key", 2, 60)
+    assert await first.allowed("another-key", 2, 60)
+
+
+async def test_shared_limiter_stores_no_raw_keys(database):
+    await security.SharedLimiter().allowed("login-fail:+27821234567", 5, 900)
+    doc = await database.rate_limits.find_one({})
+    assert "27821234567" not in str(doc)
+    assert doc["expires_at"] is not None
+
+
+async def test_shared_limiter_falls_back_when_the_database_fails(monkeypatch):
+    limiter = security.SharedLimiter()
+
+    def broken_db():
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(security, "get_db", broken_db)
+    assert await limiter.allowed("k", 1, 60)  # the per-instance limiter answers
+    assert not await limiter.allowed("k", 1, 60)
+
+
 async def test_registration_is_rate_limited_per_connection(client):
     codes = []
     for i in range(11):
@@ -137,3 +165,22 @@ def test_mongo_url_accepts_the_vercel_atlas_integration_name(monkeypatch):
     assert config._mongo_url() == "mongodb+srv://integration.example"
     monkeypatch.setenv("MONGODB_URI", "mongodb://own.example")
     assert config._mongo_url() == "mongodb://own.example"  # our own name wins
+
+
+def test_monitoring_is_off_without_a_dsn(monkeypatch):
+    from bhubezi_api import monitoring
+
+    monkeypatch.delenv("SENTRY_DSN", raising=False)
+    assert monitoring.init_monitoring() is False
+
+
+def test_monitoring_never_sends_bodies_or_user_details(monkeypatch):
+    from bhubezi_api import monitoring
+
+    seen = {}
+    monkeypatch.setenv("SENTRY_DSN", "https://public@o0.ingest.sentry.io/0")
+    monkeypatch.setattr(monitoring.sentry_sdk, "init", lambda **kwargs: seen.update(kwargs))
+    assert monitoring.init_monitoring() is True
+    assert seen["data_collection"]["http_bodies"] == []
+    assert seen["data_collection"]["user_info"] is False
+    assert seen["data_collection"]["stack_frame_variables"] is False

@@ -1,4 +1,4 @@
-"""Accounts: register, sign in, profile photo, password change."""
+"""Accounts: register, sign in, profile photo, password change, account deletion."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import (
     MAX_NAME,
+    AccountDeleteRequest,
     ImageUpdateRequest,
     LoginRequest,
     Message,
@@ -68,7 +69,7 @@ def _reject_if_suspended(user: dict) -> None:
 @router.post("/auth/register", response_model=TokenResponse, status_code=201)
 async def register(payload: RegisterRequest, request: Request):
     _require_auth_configured()
-    if not limiter.allowed(f"register:{client_ip(request)}", 10, 3600):
+    if not await limiter.allowed(f"register:{client_ip(request)}", 10, 3600):
         raise HTTPException(
             status_code=429,
             detail="Too many accounts created from this connection. Try again later.",
@@ -128,14 +129,14 @@ async def register(payload: RegisterRequest, request: Request):
 @router.post("/auth/login", response_model=TokenResponse)
 async def login(payload: LoginRequest, request: Request):
     _require_auth_configured()
-    if not limiter.allowed(f"login:{client_ip(request)}", 20, 60):
+    if not await limiter.allowed(f"login:{client_ip(request)}", 20, 60):
         raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again in a minute.", headers={"Retry-After": "60"})
 
     try:
         phone = normalize_sa_phone(payload.phone)
     except ValueError:
         phone = ""
-    if phone and limiter.blocked(f"login-fail:{phone}", 5, 900):
+    if phone and await limiter.blocked(f"login-fail:{phone}", 5, 900):
         raise HTTPException(
             status_code=429,
             detail="Too many wrong attempts for this number. Try again in 15 minutes.",
@@ -154,7 +155,7 @@ async def login(payload: LoginRequest, request: Request):
 
     if user is None or not password_ok:
         if phone:
-            limiter.allowed(f"login-fail:{phone}", 5, 900)
+            await limiter.allowed(f"login-fail:{phone}", 5, 900)
         raise HTTPException(status_code=401, detail="Wrong phone number or password")
 
     _reject_if_suspended(user)
@@ -178,7 +179,7 @@ async def upload_profile_image(
     user: dict = Depends(get_current_user),
 ):
     """Store a profile photo. For drivers this also submits the photo for verification."""
-    limit_user(request, "profile-image", user["id"], max_events=10, window_seconds=3600)
+    await limit_user(request, "profile-image", user["id"], max_events=10, window_seconds=3600)
     content_type, raw = decode_image(payload.image)
     now = utcnow()
     db = get_db()
@@ -201,7 +202,7 @@ async def change_password(
     user: dict = Depends(get_current_user),
 ):
     """Changing the password also signs out every other session."""
-    limit_user(request, "password", user["id"], max_events=5, window_seconds=3600)
+    await limit_user(request, "password", user["id"], max_events=5, window_seconds=3600)
     db = get_db()
     stored = await db.users.find_one({"id": user["id"]}, {"password_hash": 1})
     if not stored or not await verify_password(payload.current_password, stored.get("password_hash") or ""):
@@ -209,3 +210,40 @@ async def change_password(
     new_hash = await hash_password(payload.new_password)
     await db.users.update_one({"id": user["id"]}, {"$set": {"password_hash": new_hash, "password_changed_at": utcnow()}})
     return Message(message="Password updated. Sign in again on your other devices.")
+
+
+@router.delete("/auth/me", response_model=Message)
+async def delete_account(
+    payload: AccountDeleteRequest,
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """Delete the account and the personal data tied to it (POPIA: the right to erasure).
+
+    Removed: the profile and photo, the user's pings, posts (with their photos and voice
+    notes), chat messages, suggestions, and reviews written by or about them. Community
+    answers they gave stay, but no longer name them. Likes and trip acceptances are dropped.
+    """
+    await limit_user(request, "delete-account", user["id"], max_events=5, window_seconds=3600)
+    db = get_db()
+    stored = await db.users.find_one({"id": user["id"]}, {"password_hash": 1})
+    if not stored or not await verify_password(payload.password, stored.get("password_hash") or ""):
+        raise HTTPException(status_code=403, detail="Your password is incorrect")
+
+    uid = user["id"]
+    post_ids = [doc["id"] async for doc in db.posts.find({"author_id": uid}, {"id": 1})]
+    media_suffixes = ("", ":front", ":back", ":side")
+    media_ids = [f"post:{pid}{suffix}" for pid in post_ids for suffix in media_suffixes] + [f"voice:{pid}" for pid in post_ids]
+    await db.images.delete_many({"_id": {"$in": [f"avatar:{uid}", *media_ids]}})
+    await db.posts.delete_many({"author_id": uid})
+    await db.posts.update_many({"liked_by": uid}, {"$pull": {"liked_by": uid}, "$inc": {"likes": -1}})
+    await db.pings.delete_many({"passenger_id": uid})
+    await db.pings.update_many({"accepted_driver_ids": uid}, {"$pull": {"accepted_driver_ids": uid}})
+    await db.messages.delete_many({"sender_id": uid})
+    await db.suggestions.delete_many({"user_id": uid})
+    await db.reviews.delete_many({"$or": [{"reviewer_id": uid}, {"target_id": uid}]})
+    await db.faqs.delete_many({"author_id": uid, "answer": None})
+    await db.faqs.update_many({"answered_by_id": uid}, {"$set": {"answered_by": "Former member", "answered_by_id": None}})
+    await db.faqs.update_many({"verified_by": uid}, {"$pull": {"verified_by": uid}})
+    await db.users.delete_one({"id": uid})
+    return Message(message="Your account and personal data have been deleted.")

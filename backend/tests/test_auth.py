@@ -154,3 +154,25 @@ async def test_suspended_user_cannot_sign_in_or_use_token(client, register, data
     assert (await person.get("/api/auth/me")).status_code == 403
     login = await client.post("/api/auth/login", json={"phone": person.phone, "password": PASSWORD})
     assert login.status_code == 403 and "suspended" in login.json()["detail"]
+
+
+async def test_delete_account_removes_personal_data(client, register, database):
+    person = await register()
+    other = await register(name="Stays Here")
+    assert (await person.put("/api/auth/profile-image", {"image": PNG_DATA_URL})).status_code == 200
+    post = (await person.post("/api/posts", {"content": "Bree is flowing", "image": PNG_DATA_URL})).json()
+    assert (await other.post(f"/api/posts/{post['id']}/like")).status_code == 200
+
+    wrong = await client.request("DELETE", "/api/auth/me", json={"password": "not-it-at-all"}, headers=person.headers)
+    assert wrong.status_code == 403
+    assert (await person.get("/api/auth/me")).status_code == 200  # nothing happened
+
+    gone = await client.request("DELETE", "/api/auth/me", json={"password": PASSWORD}, headers=person.headers)
+    assert gone.status_code == 200, gone.text
+    assert (await person.get("/api/auth/me")).status_code == 401
+    login = await client.post("/api/auth/login", json={"phone": person.phone, "password": PASSWORD})
+    assert login.status_code == 401
+    assert await database.users.find_one({"id": person.id}) is None
+    assert await database.posts.find_one({"author_id": person.id}) is None
+    assert await database.images.count_documents({"_id": {"$in": [f"avatar:{person.id}", f"post:{post['id']}"]}}) == 0
+    assert await database.users.find_one({"id": other.id}) is not None  # nobody else is touched

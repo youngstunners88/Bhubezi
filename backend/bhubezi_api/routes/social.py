@@ -32,7 +32,7 @@ async def _fetch_post(post_id: str, viewer_id: str) -> PostOut:
 
 @router.post("/posts", response_model=PostOut, status_code=201)
 async def create_post(payload: PostCreateRequest, request: Request, user: dict = Depends(get_current_user)):
-    limit_user(request, "post", user["id"], max_events=20, window_seconds=3600)
+    await limit_user(request, "post", user["id"], max_events=20, window_seconds=3600)
     content = clean_text(payload.content, field="Post", max_length=MAX_POST) if payload.content.strip() else ""
     is_wash = payload.wash_photos is not None
     if is_wash and user["role"] != "driver":
@@ -99,7 +99,7 @@ async def toggle_like(post_id: str, request: Request, user: dict = Depends(get_c
             {"$pull": {"liked_by": user["id"]}, "$inc": {"likes": -1}},
         )
     else:
-        limit_user(request, "like", user["id"], max_events=30, window_seconds=3600)
+        await limit_user(request, "like", user["id"], max_events=30, window_seconds=3600)
         await db.posts.update_one(
             {"id": post_id, "liked_by": {"$ne": user["id"]}},
             {"$addToSet": {"liked_by": user["id"]}, "$inc": {"likes": 1}},
@@ -116,7 +116,7 @@ async def toggle_like(post_id: str, request: Request, user: dict = Depends(get_c
 
 @router.post("/posts/{post_id}/replies", response_model=PostOut, status_code=201)
 async def reply_to_post(post_id: str, payload: ReplyCreateRequest, request: Request, user: dict = Depends(get_current_user)):
-    limit_user(request, "reply", user["id"], max_events=30, window_seconds=3600)
+    await limit_user(request, "reply", user["id"], max_events=30, window_seconds=3600)
     content = clean_text(payload.content, field="Reply", max_length=MAX_REPLY)
     await enforce_moderation(user, content)
 

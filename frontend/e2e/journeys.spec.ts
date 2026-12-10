@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { closeGuide, collectDialogs, freshPhone, PASSWORD, PHOTO, registerDetails } from './helpers';
+import { closeGuide, collectDialogs, deleteOwnAccount, freshPhone, PASSWORD, PHOTO, registerDetails } from './helpers';
+
+// Journeys run against real deployments: every account they create is deleted afterwards.
+test.afterEach(async ({ page }) => {
+  await deleteOwnAccount(page);
+});
 
 test('passenger: register, ping a taxi, cancel, sign out and sign back in', async ({ page }) => {
   const dialogs = collectDialogs(page);

@@ -15,6 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from . import __version__
 from .config import get_settings
 from .db import ensure_indexes, get_db, ping
+from .monitoring import init_monitoring
 from .routes import auth, comms, feedback, images, network, pings, social, verification
 from .security import AuthNotConfigured
 from .seed import seed_reference_data
@@ -58,6 +59,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 
 def create_app() -> FastAPI:
+    init_monitoring()
     settings = get_settings()
     docs_url = "/api/docs" if settings.docs_enabled else None
     openapi_url = "/api/openapi.json" if settings.docs_enabled else None

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import logging
 import re
 import threading
 import time
 from collections import defaultdict, deque
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Awaitable, Callable
 
 import bcrypt
@@ -240,14 +241,72 @@ class SlidingWindowLimiter:
             return len([t for t in queue if t > cutoff]) >= limit
 
 
-limiter = SlidingWindowLimiter()
+class SharedLimiter:
+    """Rate limits shared by every function instance, kept in MongoDB.
+
+    Vercel runs several instances at once, so per-instance memory would let a client
+    multiply every limit. Counts live in fixed windows; the decision weighs the previous
+    window by how much of it still overlaps (a sliding-window estimate). Keys are hashed,
+    so phone numbers and IP addresses are never stored. MongoDB removes old windows by
+    itself (TTL index). If the database is unreachable, the per-instance limiter takes
+    over rather than letting every request through.
+    """
+
+    COLLECTION = "rate_limits"
+
+    def __init__(self) -> None:
+        self.fallback = SlidingWindowLimiter()
+
+    def reset(self) -> None:
+        self.fallback.reset()
+
+    @staticmethod
+    def _doc_id(key: str, window_seconds: float, index: int) -> str:
+        digest = hashlib.sha256(key.encode()).hexdigest()[:32]
+        return f"{digest}:{int(window_seconds)}:{index}"
+
+    async def _estimate(self, collection, key: str, window_seconds: float, now: float) -> tuple[float, int]:
+        index = int(now // window_seconds)
+        ids = [self._doc_id(key, window_seconds, index - 1), self._doc_id(key, window_seconds, index)]
+        counts = {doc["_id"]: doc.get("n", 0) async for doc in collection.find({"_id": {"$in": ids}})}
+        overlap = 1 - (now - index * window_seconds) / window_seconds
+        return counts.get(ids[0], 0) * overlap + counts.get(ids[1], 0), index
+
+    async def allowed(self, key: str, limit: int, window_seconds: float) -> bool:
+        now = time.time()
+        try:
+            collection = get_db()[self.COLLECTION]
+            estimate, index = await self._estimate(collection, key, window_seconds, now)
+            if estimate >= limit:
+                return False
+            expires = datetime.fromtimestamp((index + 2) * window_seconds, tz=UTC)
+            await collection.update_one(
+                {"_id": self._doc_id(key, window_seconds, index)},
+                {"$inc": {"n": 1}, "$setOnInsert": {"expires_at": expires}},
+                upsert=True,
+            )
+            return True
+        except Exception:  # noqa: BLE001 - never fail a request because the limiter's store is down
+            logger.warning("Shared rate limiter unavailable; using the per-instance limiter")
+            return self.fallback.allowed(key, limit, window_seconds)
+
+    async def blocked(self, key: str, limit: int, window_seconds: float) -> bool:
+        """Check without recording an event."""
+        try:
+            estimate, _ = await self._estimate(get_db()[self.COLLECTION], key, window_seconds, time.time())
+            return estimate >= limit
+        except Exception:  # noqa: BLE001
+            return self.fallback.blocked(key, limit, window_seconds)
+
+
+limiter = SharedLimiter()
 
 
 def rate_limit(name: str, *, max_events: int, window_seconds: int) -> Callable[..., Awaitable[None]]:
     """Limit unauthenticated endpoints per client IP."""
 
     async def dependency(request: Request) -> None:
-        if not limiter.allowed(f"{name}:{client_ip(request)}", max_events, window_seconds):
+        if not await limiter.allowed(f"{name}:{client_ip(request)}", max_events, window_seconds):
             raise HTTPException(
                 status_code=429,
                 detail="Too many requests. Slow down and try again shortly.",
@@ -257,9 +316,9 @@ def rate_limit(name: str, *, max_events: int, window_seconds: int) -> Callable[.
     return dependency
 
 
-def limit_user(request: Request, name: str, user_id: str, *, max_events: int, window_seconds: int) -> None:
-    """Limit an action per signed-in user (call inside the handler)."""
-    if not limiter.allowed(f"{name}:{user_id}", max_events, window_seconds):
+async def limit_user(request: Request, name: str, user_id: str, *, max_events: int, window_seconds: int) -> None:
+    """Limit an action per signed-in user (await it inside the handler)."""
+    if not await limiter.allowed(f"{name}:{user_id}", max_events, window_seconds):
         raise HTTPException(
             status_code=429,
             detail="You are doing that too often. Slow down and try again shortly.",

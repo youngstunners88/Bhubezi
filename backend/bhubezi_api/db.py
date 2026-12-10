@@ -67,6 +67,8 @@ async def ensure_indexes(db) -> None:
         # Chat is ephemeral: messages older than a week are removed by MongoDB itself.
         await db.messages.create_index("created_at", expireAfterSeconds=7 * 24 * 3600, name="messages_ttl")
         await db.reviews.create_index([("reviewer_id", 1), ("target_id", 1)], unique=True)
+        # Shared rate-limit windows delete themselves once they no longer count.
+        await db.rate_limits.create_index("expires_at", expireAfterSeconds=0, name="rate_limits_ttl")
     except OperationFailure as exc:
         logger.error("Index creation failed (existing data needs cleaning): %s", exc)
 
@@ -75,5 +77,6 @@ async def reset_for_tests(db) -> None:
     """Test helper only: empty every application collection (indexes are kept)."""
     if not db.name.endswith("_test"):
         raise RuntimeError("reset_for_tests refuses to touch a non-test database")
-    for name in ("users", "ranks", "routes", "rank_statuses", "pings", "posts", "faqs", "suggestions", "images", "messages", "reviews"):
+    collections = ("users", "ranks", "routes", "rank_statuses", "pings", "posts", "faqs", "suggestions", "images", "messages", "reviews")
+    for name in (*collections, "rate_limits"):
         await db[name].delete_many({})
