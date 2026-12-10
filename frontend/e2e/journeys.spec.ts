@@ -56,7 +56,8 @@ test('driver: register with a taxi and wait for marshal verification', async ({ 
 
   // A new driver is held until a marshal approves the selfie.
   await expect(page.getByText('VERIFICATION PENDING')).toBeVisible();
-  await expect(page.getByText('DRIVERS', { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /START TRIP/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /POST MY CLEAN TRAANSIE/ })).toBeVisible();
 
   expect(dialogs.filter(d => /went wrong|error|failed/i.test(d))).toEqual([]);
 });

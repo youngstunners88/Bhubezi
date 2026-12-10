@@ -16,12 +16,12 @@ same change; this file replaces them.
 | ruff check + format | 0 errors | `backend/` |
 | npm audit | 0 vulnerabilities (any level) | `frontend/` |
 | pip-audit | No known vulnerabilities | `backend/requirements.txt` |
-| Lighthouse mobile, local build (onboarding screen) | Performance 92, Accessibility 100, Best practices 93 | served by an uncompressed static server; Vercel adds compression |
+| Lighthouse mobile, local build (onboarding screen) | Performance 92, Accessibility 100 (uncompressed static server) | — |
 | First contentful paint | Fixed. The original never recorded one: every screen faded in from `opacity: 0`, which Chrome does not count. Entrance animations now start at 0.01, which looks the same. | `src/index.css` |
 | Before/after screenshots at 375 px | Same look; see section 5 | `docs/screenshots/` |
-| pytest (85 tests, every endpoint) | Pass in CI against a throwaway MongoDB 7 (`.github/workflows/ci.yml`), on every push | `backend/tests/` |
-| Playwright journeys (passenger, driver, marshal) at 375 px | Written. Their selectors pass a dry run against the local build with a mocked API. **The live run is pending** until the preview deployment exists. | `frontend/e2e/` |
-| Lighthouse on the live URL, all screens | **Pending:** needs the preview deployment | — |
+| pytest (86 tests, every endpoint) | Pass in CI against a throwaway MongoDB 7 (`.github/workflows/ci.yml`), on every push | `backend/tests/` |
+| Playwright journeys (passenger, driver, marshal) at 375 px | **3/3 pass on the live Vercel preview** against the real Atlas database (10 Dec 2026) | `frontend/e2e/` |
+| Lighthouse mobile, live Vercel preview | **Performance 99, Accessibility 100**, Best practices 89. The 89 comes only from Vercel's preview toolbar script, which the CSP blocks; production does not load it. FCP 1.5 s, LCP 1.8 s, TBT 90 ms, CLS 0 | — |
 
 ```bash
 cd backend && MONGODB_URI=<a test database> .venv/bin/pytest -q
@@ -30,6 +30,10 @@ cd backend && MONGODB_URI=<a test database> .venv/bin/pytest -q
 ```bash
 cd frontend && BHUBEZI_URL=https://<preview>.vercel.app npm run e2e
 ```
+
+For a protected preview, also set `VERCEL_AUTOMATION_BYPASS_SECRET` to a "Protection
+Bypass for Automation" secret (Vercel → Settings → Deployment Protection), and revoke it
+afterwards.
 
 The journeys create real test accounts (random `06…` numbers named "E2E …"). Run them
 against the preview's database, not production.
@@ -180,10 +184,11 @@ These are real limits. None of them is hidden behind fake data.
 
 ## 7. For the owner
 
-1. Set `MONGODB_URI`, `JWT_SECRET` (32+ random bytes) and `ADMIN_PHONES` in the Vercel
-   project settings. Never in chat, never in git.
-2. Run pytest against a test database (command above).
-3. Deploy a preview: `vercel` (not `--prod`).
-4. Run the Playwright journeys (command above) and Lighthouse mobile against the preview URL.
-5. Decide on limits 4 and 5.
-6. Promote to production.
+Done: the database (Atlas integration), `JWT_SECRET`, the preview deployment, pytest in
+CI, the live journeys and live Lighthouse.
+
+Left:
+1. Set `ADMIN_PHONES` (your SA number) in Vercel, for Production and Preview. Optional:
+   without it nobody has admin rights.
+2. Decide on limits 4 and 5.
+3. Merge, then promote to production.
