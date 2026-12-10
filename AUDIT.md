@@ -238,7 +238,11 @@ untested dry-run endpoint, because it matched paths as prefixes and ignored meth
 the same method on the exact path. All 32 operations pass the stricter check, and the
 untested endpoint failed it.
 
-**Not built yet:** the weekly review, a scheduled task that reads `signals.py --days 7`
-and opens a PR improving a `CONTEXT.md`, a skill or a test. It needs the owner's yes
-first, because it is a recurring task with Sentry access. Product-level learning (wait
-times, busy-rank alerts, fare checks) waits on an owner decision.
+**Weekly review (approved by the owner, 10 Dec 2026):** a scheduled task, "Bhubezi
+weekly review", runs every Monday at 06:43 Johannesburg time in a fresh cloud session.
+It runs `signals.py --days 7` and `prod_check.py`, records lessons with the `retro`
+skill and, if something is actionable, opens a PR that improves a test, a skill or a
+`CONTEXT.md`, then ships it with `ship`. It never touches an ask-first item without
+asking. It reads Sentry through `$SENTRY_TOKEN` in the environment, not a connector.
+Product-level learning (wait times, busy-rank alerts, fare checks) waits on an owner
+decision.
