@@ -34,7 +34,7 @@ jobs:
       - run: pytest -q
         env:
           MONGODB_URI: mongodb://127.0.0.1:27017
-      - run: pip-audit -r requirements.txt
+      - run: pip-audit -r ../requirements.txt
 
   frontend:
     runs-on: ubuntu-latest
