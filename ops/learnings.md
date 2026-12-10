@@ -21,6 +21,25 @@ Format:
 
 ---
 
+## 2026-12-10: AUDIT.md described the media residual wrongly
+
+- **Broke:** the launch-hygiene brief, which followed AUDIT.md §6.3, said media sat in
+  MongoDB as base64 data URLs. The code decodes uploads and stores raw `Binary` bytes in
+  the `images` collection, served by cacheable GET routes. A plan built on the brief would
+  have designed the wrong migration and missed that the existing URLs can simply
+  redirect.
+- **Why:** the limit was described from memory of the upload format, not from the
+  storage code. The five residuals were also tracked only as prose in AUDIT.md §6 and §7,
+  so nothing showed whether one was really open or closed.
+- **Rule:** describe a limit or residual from the code that causes it, and judge it closed
+  only by evidence a script can check. `ops/scripts/residuals.py` decides R1–R5 from
+  code and from `docs/decisions.md` entries that must name a test that exists. CI runs it
+  as a ratchet (`--max-open N`): N only ever goes down.
+- **Lives in:** `ops/scripts/residuals.py`, `.github/workflows/ci.yml`, `docs/decisions.md`,
+  `.claude/skills/{launch-hygiene,owner-gate,residual-check}/SKILL.md`, AUDIT.md §6.3
+  (corrected).
+- **Source:** this session's survey for the launch-hygiene plan.
+
 ## 2026-12-10: The endpoint guard let an untested endpoint through
 
 - **Broke:** in the add-endpoint dry run, a new `PUT /api/posts/{post_id}` with no test

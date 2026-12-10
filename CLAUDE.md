@@ -33,10 +33,13 @@ own `CONTEXT.md`. Read only the one your task needs.
 | Ship a finished PR to production | `ops/` | `ops/CONTEXT.md` | `ship` |
 | Is production healthy? Deploy, CI, env vars, monitoring | `ops/` | `ops/CONTEXT.md` | `prod-check` |
 | Finish a task: record what broke and the rule that prevents it | `ops/learnings.md` | the `CONTEXT.md` the rule belongs in | `retro` |
+| Close a residual launch risk (photos, referral, reset, media, deletion, test accounts) | `backend/`, then `frontend/` | `docs/decisions.md`, both `CONTEXT.md` files | `launch-hygiene`, `owner-gate`, `residual-check` |
+| An "Ask first" item or a cost or plan ceiling | `docs/decisions.md` | — | `owner-gate` |
 | Understand the product or the taxi world | `docs/` | `docs/CONTEXT.md` | — |
 | Record a fix, proof or limit | `AUDIT.md` | `docs/CONTEXT.md` | — |
 
-Project skills (`ship`, `prod-check`, `design-check`, `add-endpoint`, `retro`) live in
+Project skills (`ship`, `prod-check`, `design-check`, `add-endpoint`, `retro`, `launch-hygiene`,
+`owner-gate`, `residual-check`) live in
 `.claude/skills/<name>/SKILL.md`. The scripts they run are in `ops/scripts/` and also
 work without Claude (`add-endpoint` is a code pattern, with no script). Other skills
 are used only if the session offers them.

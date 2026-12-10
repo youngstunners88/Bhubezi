@@ -176,13 +176,14 @@ Bhubezi/
 │   ├── bhubezi_api/       # Routes, models, security, database
 │   └── tests/             # pytest, against a real MongoDB
 ├── ops/                   # Deploy, CI, monitoring; see ops/CONTEXT.md
-│   ├── scripts/           # ship, prod-check, design-check, signals (work without Claude)
+│   ├── scripts/           # ship, prod-check, design-check, signals, residuals (work without Claude)
 │   ├── design-baseline/   # Accepted design differences from the original, per screen
 │   └── learnings.md       # What broke, why, and the rule that prevents it
-├── .claude/               # Project skills (ship, prod-check, design-check, add-endpoint, retro)
+├── .claude/               # Project skills (ship, prod-check, design-check, add-endpoint, retro,
+│                          #   launch-hygiene, owner-gate, residual-check)
 ├── api/index.py           # Vercel entry point for the API
 ├── vercel.json            # Build, routing and security headers
-└── docs/                  # Product, domain, history, screenshots; see docs/CONTEXT.md
+└── docs/                  # Product, domain, history, decisions, prompts; see docs/CONTEXT.md
 ```
 
 The original design is the `app/` folder at commit `deff43b` (view it with `git show`).
