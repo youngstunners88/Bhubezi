@@ -1,0 +1,1 @@
+"""Bhubezi API route modules."""

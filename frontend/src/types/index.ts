@@ -142,6 +142,13 @@ export interface UserProfile {
   lastActiveDate?: string;
   currentStreak?: number;
   geoTrackingEnabled?: boolean;
+  phone?: string;
+  isAdmin?: boolean;
+  isLegitimate?: boolean;
+  vouchesReceived?: number;
+  vouchesRequired?: number;
+  verificationStatus?: 'not_submitted' | 'pending' | 'approved' | 'rejected';
+  onDuty?: boolean;
 }
 
 export interface ChatMessage {
@@ -175,7 +182,9 @@ export interface ActivePing {
   price?: number;
   acceptedBy?: string[];
   acceptedDriverNames?: string[];
+  quotes?: { driverId: string; driverName: string; price?: number }[];
   selectedMarshalId?: string;
+  customDestination?: string;
 }
 
 export interface MarshalInfo {
@@ -183,7 +192,7 @@ export interface MarshalInfo {
   name: string;
   rankId: string;
   rankName: string;
-  rating: number;
+  rating: number | null;
   isOnline: boolean;
 }
 
@@ -204,6 +213,7 @@ export interface SocialPost {
     back: string;
     side: string;
   };
+  voiceNoteUrl?: string;
   isFlagged?: boolean;
   flagReason?: string;
 }
@@ -232,4 +242,25 @@ export interface OfflineData {
   routes: RoutePath[];
   ranks: Rank[];
   lastSync: number;
+}
+
+export interface LeaderboardEntry {
+  id: string;
+  name: string;
+  role: UserRoleType;
+  points: number;
+  verified: boolean;
+  avatarUrl?: string;
+  averageRating?: number;
+  reviewCount: number;
+}
+
+export interface PendingPerson {
+  id: string;
+  name: string;
+  avatarUrl?: string;
+  vehicle?: { brand: string; color: string; plate?: string };
+  vouchesReceived: number;
+  vouchesRequired: number;
+  vouchedByMe: boolean;
 }

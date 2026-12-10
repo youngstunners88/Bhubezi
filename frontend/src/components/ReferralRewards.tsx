@@ -8,42 +8,41 @@ interface Props {
 }
 
 const ReferralRewards: React.FC<Props> = ({ userId, onReferral }) => {
-  const referralLink = `https://bhubez.co.za/ref/${userId}`;
-  
+  // Links to this deployment's own sign-up page.
+  const referralLink = `${window.location.origin}/?ref=${encodeURIComponent(userId)}`;
+
   const brandedMessage = `BHUBEZI - Jozi's #1 Taxi Network\n\nJoin me on Bhubezi and track routes live. Score rewards for every trip! ${referralLink}\n\nSharp!`;
 
-  const handleShare = (platform: string) => {
+  const handleShare = async (platform: string) => {
     const encodedMsg = encodeURIComponent(brandedMessage);
     const encodedUrl = encodeURIComponent(referralLink);
-    
+
     const urls: Record<string, string> = {
       'Twitter': `https://twitter.com/intent/tweet?text=${encodedMsg}`,
       'Facebook': `https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}&quote=${encodedMsg}`,
       'WhatsApp': `https://api.whatsapp.com/send?text=${encodedMsg}`,
-      'Instagram': 'instagram://camera'
     };
 
     if (platform === 'Instagram') {
-      const start = Date.now();
-      window.location.href = urls[platform];
-      setTimeout(() => {
-        if (Date.now() - start < 1500) {
-          window.open('https://www.instagram.com/', '_blank');
+      // Instagram has no web share link: use the phone's share sheet, else copy the message.
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: 'Bhubezi', text: brandedMessage });
+        } catch {
+          return; // The user closed the share sheet.
         }
-      }, 500);
-    } else if (platform === 'Facebook') {
-      const fbAppUrl = `fb://facewebmodal/f?href=${encodedUrl}`;
-      const start = Date.now();
-      window.location.href = fbAppUrl;
-      setTimeout(() => {
-        if (Date.now() - start < 1500) {
-          window.open(urls[platform], '_blank');
+      } else {
+        try {
+          await navigator.clipboard.writeText(brandedMessage);
+          alert('Message copied. Paste it into Instagram, boss!');
+        } catch {
+          alert(brandedMessage);
         }
-      }, 500);
+      }
     } else {
-      window.open(urls[platform] || urls['WhatsApp'], '_blank');
+      window.open(urls[platform] || urls['WhatsApp'], '_blank', 'noopener,noreferrer');
     }
-    
+
     onReferral();
   };
 
@@ -70,7 +69,8 @@ const ReferralRewards: React.FC<Props> = ({ userId, onReferral }) => {
         ].map(platform => (
           <button
             key={platform.name}
-            onClick={() => handleShare(platform.name)}
+            onClick={() => { void handleShare(platform.name); }}
+            aria-label={`Share on ${platform.name}`}
             className={`${platform.color} aspect-square rounded-2xl border-4 border-black flex items-center justify-center shadow-[4px_4px_0_0_rgba(0,0,0,1)] active:translate-y-1 transition-all group`}
           >
             <platform.icon size={24} className={platform.textColor} />
@@ -79,8 +79,10 @@ const ReferralRewards: React.FC<Props> = ({ userId, onReferral }) => {
       </div>
       <button
         onClick={() => {
-          navigator.clipboard.writeText(brandedMessage);
-          alert('Invite text copied! Paste it to your status or stories.');
+          navigator.clipboard.writeText(brandedMessage).then(
+            () => alert('Invite text copied! Paste it to your status or stories.'),
+            () => alert(brandedMessage),
+          );
           onReferral();
         }}
         className="w-full bg-gray-50 border-2 border-dashed border-gray-300 py-3 rounded-2xl flex items-center justify-center gap-2 text-[10px] font-black uppercase text-gray-400 hover:border-black hover:text-black transition-all"

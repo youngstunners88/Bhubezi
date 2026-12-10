@@ -1,0 +1,7 @@
+# Runtime dependencies for the Bhubezi API (Python 3.12).
+# Vercel installs this file for the Python function in api/index.py; backend/requirements.txt points here.
+fastapi==0.166.0
+pymongo==4.20.2
+pydantic==2.14.4
+PyJWT==2.15.1
+bcrypt==5.1.0

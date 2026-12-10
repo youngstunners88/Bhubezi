@@ -23,14 +23,20 @@ export function useGeolocation() {
 
   // Check permission status
   useEffect(() => {
-    if ('permissions' in navigator) {
-      navigator.permissions.query({ name: 'geolocation' }).then((result) => {
-        setPermission(result.state);
-        result.addEventListener('change', () => {
-          setPermission(result.state);
-        });
-      });
-    }
+    if (!('permissions' in navigator)) return;
+    let status: PermissionStatus | null = null;
+    let cancelled = false;
+    const onChange = () => { if (status) setPermission(status.state); };
+    navigator.permissions.query({ name: 'geolocation' }).then((result) => {
+      if (cancelled) return;
+      status = result;
+      setPermission(result.state);
+      result.addEventListener('change', onChange);
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+      status?.removeEventListener('change', onChange);
+    };
   }, []);
 
   // Convert geolocation coords to app coords (0-100 scale)
