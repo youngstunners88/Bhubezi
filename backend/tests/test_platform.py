@@ -126,3 +126,14 @@ async def test_validation_errors_are_short_and_do_not_echo_input(client):
     res = await client.post("/api/auth/login", json={"phone": "<script>", "password": ""})
     assert res.status_code == 422
     assert "<script>" not in res.text
+
+
+def test_mongo_url_accepts_the_vercel_atlas_integration_name(monkeypatch):
+    from bhubezi_api import config
+
+    for name in config.MONGO_URL_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("BHUBEZI_MONGODB_URI", "mongodb+srv://integration.example")
+    assert config._mongo_url() == "mongodb+srv://integration.example"
+    monkeypatch.setenv("MONGODB_URI", "mongodb://own.example")
+    assert config._mongo_url() == "mongodb://own.example"  # our own name wins

@@ -19,7 +19,7 @@ same change; this file replaces them.
 | Lighthouse mobile, local build (onboarding screen) | Performance 92, Accessibility 100, Best practices 93 | served by an uncompressed static server; Vercel adds compression |
 | First contentful paint | Fixed. The original never recorded one: every screen faded in from `opacity: 0`, which Chrome does not count. Entrance animations now start at 0.01, which looks the same. | `src/index.css` |
 | Before/after screenshots at 375 px | Same look; see section 5 | `docs/screenshots/` |
-| pytest | **Not run in this session.** The suite needs a real MongoDB, and starting one was not allowed in the build container. Run it before merging (command below). | `backend/tests/` |
+| pytest (85 tests, every endpoint) | Pass in CI against a throwaway MongoDB 7 (`.github/workflows/ci.yml`), on every push | `backend/tests/` |
 | Playwright journeys (passenger, driver, marshal) at 375 px | Written. Their selectors pass a dry run against the local build with a mocked API. **The live run is pending** until the preview deployment exists. | `frontend/e2e/` |
 | Lighthouse on the live URL, all screens | **Pending:** needs the preview deployment | — |
 

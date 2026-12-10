@@ -87,7 +87,7 @@ Set these in the Vercel project settings, never in git:
 
 | Variable | Purpose |
 |---|---|
-| `MONGODB_URI` | MongoDB Atlas connection string |
+| `MONGODB_URI` | MongoDB Atlas connection string (the Atlas integration's `BHUBEZI_MONGODB_URI` also works) |
 | `JWT_SECRET` | 32+ random bytes for signing sign-in tokens |
 | `ADMIN_PHONES` | Comma-separated SA numbers with admin rights |
 | `DB_NAME` | Optional, default `bhubezi` |

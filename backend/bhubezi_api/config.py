@@ -67,6 +67,15 @@ def _admin_phones() -> frozenset[str]:
     return frozenset(phones)
 
 
+# Names the connection string may arrive under: our own, the Vercel MongoDB Atlas
+# integration's (prefixed with the project name), and the legacy local one.
+MONGO_URL_NAMES = ("MONGODB_URI", "BHUBEZI_MONGODB_URI", "MONGO_URL")
+
+
+def _mongo_url() -> str:
+    return next((os.environ[name] for name in MONGO_URL_NAMES if os.environ.get(name)), "")
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     environment = os.environ.get("VERCEL_ENV") or os.environ.get("APP_ENV") or "development"
@@ -74,7 +83,7 @@ def get_settings() -> Settings:
     return Settings(
         environment=environment,
         is_production=is_production,
-        mongo_url=os.environ.get("MONGODB_URI") or os.environ.get("MONGO_URL") or "",
+        mongo_url=_mongo_url(),
         db_name=os.environ.get("DB_NAME") or "bhubezi",
         jwt_secret=_resolve_secret(is_production),
         token_ttl_hours=int(os.environ.get("TOKEN_TTL_HOURS") or 168),
