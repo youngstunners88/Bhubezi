@@ -63,6 +63,16 @@ class AccountDeleteRequest(Api):
     password: str = Field(min_length=1, max_length=MAX_PASSWORD)
 
 
+class RecoveryCodeRequest(Api):
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD)
+
+
+class PasswordResetRequest(Api):
+    phone: str = Field(min_length=8, max_length=24)
+    secret: str = Field(min_length=1, max_length=40)  # the recovery code (or, later, an SMS code)
+    new_password: str = Field(min_length=8, max_length=MAX_PASSWORD)
+
+
 class ImageUpdateRequest(Api):
     image: str = Field(min_length=32, max_length=MAX_IMAGE_BASE64)
 
@@ -224,12 +234,18 @@ class UserProfile(Api):
     current_streak: int = 0
     average_rating: float | None = None
     review_count: int = 0
+    has_recovery_code: bool = False
 
 
 class TokenResponse(Api):
     access_token: str
     token_type: str = "bearer"
     user: UserProfile
+    recovery_code: str | None = None  # shown once: at sign-up and after a password reset
+
+
+class RecoveryCodeResponse(Api):
+    recovery_code: str
 
 
 class Rank(Api):

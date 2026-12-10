@@ -69,6 +69,11 @@ async def ensure_indexes(db) -> None:
         await db.reviews.create_index([("reviewer_id", 1), ("target_id", 1)], unique=True)
         # Shared rate-limit windows delete themselves once they no longer count.
         await db.rate_limits.create_index("expires_at", expireAfterSeconds=0, name="rate_limits_ttl")
+        # Security events (recovery codes, resets) are kept 180 days, then removed by MongoDB.
+        await db.auth_events.create_index("at", expireAfterSeconds=180 * 24 * 3600, name="auth_events_ttl")
+        await db.auth_events.create_index("user_id")
+        # The test-account sweeper finds expired journey accounts cheaply.
+        await db.users.create_index("test_expires_at", sparse=True)
     except OperationFailure as exc:
         logger.error("Index creation failed (existing data needs cleaning): %s", exc)
 
@@ -78,5 +83,6 @@ async def reset_for_tests(db) -> None:
     if not db.name.endswith("_test"):
         raise RuntimeError("reset_for_tests refuses to touch a non-test database")
     collections = ("users", "ranks", "routes", "rank_statuses", "pings", "posts", "faqs", "suggestions", "images", "messages", "reviews")
-    for name in (*collections, "rate_limits"):
+    housekeeping = ("rate_limits", "auth_events", "media", "referrals", "housekeeping")
+    for name in (*collections, *housekeeping):
         await db[name].delete_many({})

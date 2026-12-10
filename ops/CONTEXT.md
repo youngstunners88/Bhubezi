@@ -44,7 +44,11 @@ The files it covers sit where their tools expect them:
   - `JWT_SECRET`: marked sensitive.
   - `ADMIN_PHONES`.
   - `SENTRY_DSN`.
-  - Optional: `DB_NAME`, `TOKEN_TTL_HOURS`.
+  - `E2E_SECRET`: sensitive, production and preview. Marks journey accounts as test
+    accounts. To run the journeys with it, the value has to be in your shell's
+    environment; Vercel never shows a sensitive value again, so if it is lost, replace it.
+  - Optional: `DB_NAME`, `TOKEN_TTL_HOURS`, `BLOB_READ_WRITE_TOKEN` (switches media to
+    Vercel Blob; see `backend/bhubezi_api/media.py`).
 - **Monitoring:** Sentry project `bhubezi` collects API errors only, with no tracing.
 
 ## Runbook
@@ -63,9 +67,12 @@ The files it covers sit where their tools expect them:
    it when done. Never print it or commit it.
 5. **If production breaks after a merge,** say so at once. Fix forward, or revert the
    merge commit with a new PR, then check again.
-6. **Leftover test accounts:** older journey runs left accounts named `E2E ...`. In
-   Atlas, the filter `{ "name": { "$regex": "^E2E " } }` finds them. Deleting them is
-   the owner's call.
+6. **Test accounts:** the journeys send `X-Bhubezi-E2E: $E2E_SECRET` on register (only
+   when `E2E_SECRET` is set locally), which marks the account as a test account that
+   the API erases two hours later, even if the journey crashed. Journey accounts left
+   from before 10 Dec 2026 17:00 UTC are erased by the same sweeper (owner decision
+   `test-pollution`). `/api/health` reports `stale_test_accounts`; prod-check fails
+   when it is above 0. The code is `backend/bhubezi_api/testaccounts.py`.
 7. **Lighthouse from a cloud session:** Chrome must be told about the proxy, as in
    `--chrome-flags="--headless --no-sandbox --proxy-server=$HTTPS_PROXY"`.
 8. **A cloud session starts** with `.claude/hooks/session-start.sh`. It installs the

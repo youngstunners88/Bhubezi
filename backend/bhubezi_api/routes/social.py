@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from typing import Literal
 
-from bson import Binary
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import Response
 
 from ..db import get_db
+from ..media import get_media
 from ..models import MAX_POST, MAX_REPLY, PostCreateRequest, PostOut, Reply, ReplyCreateRequest
 from ..security import decode_audio, decode_image, enforce_moderation, get_current_user, limit_user
 from ..serializers import award_points, post_out
 from ..util import clean_text, new_id, utcnow
+from .images import serve_media
 
 router = APIRouter(prefix="/api", tags=["social"])
 
@@ -65,18 +65,11 @@ async def create_post(payload: PostCreateRequest, request: Request, user: dict =
         "created_at": utcnow(),
     }
     db = get_db()
+    store = get_media()
     for key, (content_type, raw) in media.items():
-        await db.images.update_one(
-            {"_id": key.format(id=post["id"])},
-            {"$set": {"content_type": content_type, "data": Binary(raw), "updated_at": post["created_at"]}},
-            upsert=True,
-        )
+        await store.put(key.format(id=post["id"]), raw, content_type)
     if voice is not None:
-        await db.images.update_one(
-            {"_id": f"voice:{post['id']}"},
-            {"$set": {"content_type": voice[0], "data": Binary(voice[1]), "updated_at": post["created_at"]}},
-            upsert=True,
-        )
+        await store.put(f"voice:{post['id']}", voice[1], voice[0])
     await db.posts.insert_one(post)
     if is_wash:
         await award_points(user["id"], "Taxi wash", 100, cooldown_field="wash_points_at", cooldown_seconds=86400)
@@ -131,23 +124,12 @@ async def reply_to_post(post_id: str, payload: ReplyCreateRequest, request: Requ
     return await _fetch_post(post_id, user["id"])
 
 
-def _media_response(doc: dict | None, missing: str) -> Response:
-    if doc is None:
-        raise HTTPException(status_code=404, detail=missing)
-    stamp = int(doc["updated_at"].timestamp()) if doc.get("updated_at") else 0
-    return Response(
-        content=bytes(doc["data"]),
-        media_type=doc["content_type"],
-        headers={"Cache-Control": "public, max-age=86400, immutable", "ETag": f'"m{stamp}"'},
-    )
-
-
 @router.get("/images/post/{post_id}")
 async def post_image(post_id: str, side: Literal["front", "back", "side"] | None = Query(default=None)):
     key = f"post:{post_id}:{side}" if side else f"post:{post_id}"
-    return _media_response(await get_db().images.find_one({"_id": key}), "No photo")
+    return await serve_media(key, "No photo")
 
 
 @router.get("/media/voice/{post_id}")
 async def voice_note(post_id: str):
-    return _media_response(await get_db().images.find_one({"_id": f"voice:{post_id}"}), "No voice note")
+    return await serve_media(f"voice:{post_id}", "No voice note")

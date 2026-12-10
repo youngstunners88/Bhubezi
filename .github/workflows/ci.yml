@@ -34,7 +34,7 @@ jobs:
       # The ops scripts (ship, prod-check, design-check, signals, residuals) follow the backend's rules.
       - run: ruff check --config pyproject.toml ../ops/scripts && ruff format --config pyproject.toml --check ../ops/scripts
       # Residual launch risks (R1–R5): the allowed count only ever goes down. See the residual-check skill.
-      - run: python3 ../ops/scripts/residuals.py --max-open 5
+      - run: python3 ../ops/scripts/residuals.py --max-open 3
       - run: pytest -q
         env:
           MONGODB_URI: mongodb://127.0.0.1:27017
