@@ -162,22 +162,26 @@ This app is specifically designed for SA's unique minibus taxi industry:
 
 ```
 Bhubezi/
-├── frontend/              # The app (React + Vite)
+├── CLAUDE.md              # Start here: what the project is and where each task goes
+├── frontend/              # The app (React + Vite); see frontend/CONTEXT.md
 │   ├── src/
 │   │   ├── components/    # Screens and widgets
 │   │   ├── hooks/         # Snapshot polling, GPS, moderation
 │   │   ├── lib/           # API client, mappers, media, traffic
 │   │   ├── constants/     # Ranks, routes, point values
 │   │   └── types/
+│   ├── e2e/               # Playwright journeys (passenger, driver, marshal)
 │   └── public/            # Icons, manifest, service worker
-├── backend/               # The API (FastAPI)
+├── backend/               # The API (FastAPI); see backend/CONTEXT.md
 │   ├── bhubezi_api/       # Routes, models, security, database
 │   └── tests/             # pytest, against a real MongoDB
+├── ops/CONTEXT.md         # Deploy, CI, environment, monitoring, runbook
 ├── api/index.py           # Vercel entry point for the API
 ├── vercel.json            # Build, routing and security headers
-├── app/                   # The original design (reference only)
-└── docs/screenshots/      # Before/after design comparisons
+└── docs/                  # Product, domain, history, screenshots; see docs/CONTEXT.md
 ```
+
+The original design is the `app/` folder at commit `deff43b` (view it with `git show`).
 
 ---
 
@@ -195,10 +199,11 @@ Bhubezi/
 
 ## 📝 Documentation
 
+- `CLAUDE.md` — what the project is and where each task goes, with a `CONTEXT.md` per workspace
 - `AUDIT.md` — launch audit, fixed bugs, proof and Vercel limits
-- `HANDOFF.md` — the launch brief
-- `SA_TAXI_CONTEXT.md` — industry research & terminology
-- `TRANSFORMATION_SUMMARY.md` — development log
+- `memory/PRD.md` — product requirements
+- `docs/domain/sa-taxi-context.md` — industry research & terminology
+- `docs/history/` — the Vercel launch brief and the Boober → Bhubezi log
 
 ---
 

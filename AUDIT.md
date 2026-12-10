@@ -193,11 +193,19 @@ These are real limits. None of them is hidden behind fake data.
 
 ## 7. For the owner
 
-Done: the database (Atlas integration), `JWT_SECRET`, the preview deployment, pytest in
-CI, the live journeys and live Lighthouse.
+Done: the database (Atlas integration), `JWT_SECRET`, `ADMIN_PHONES`, `SENTRY_DSN`,
+pytest in CI, the live journeys, live Lighthouse, and production
+(https://bhubezi-chi.vercel.app, PRs #1 and #2).
 
 Left:
-1. Set `ADMIN_PHONES` (your SA number) in Vercel, for Production and Preview. Optional:
-   without it nobody has admin rights.
-2. Decide on limits 4 and 5.
-3. Merge, then promote to production.
+1. Decide on limits 4 and 5.
+2. Delete the old `E2E ...` test accounts in Atlas (see `ops/CONTEXT.md`).
+3. Choose an SMS provider for OTP and password reset.
+4. Approve wording for a POPIA privacy notice and an in-app delete-account button.
+
+## 8. How the docs are organised
+
+`CLAUDE.md` says what the project is and where each task goes. Each workspace
+(`frontend/`, `backend/`, `ops/`, `docs/`) has a short `CONTEXT.md` with its rules,
+gotchas and checks. The launch brief and the rebrand log moved to `docs/history/`, and the
+taxi-industry notes to `docs/domain/`.
