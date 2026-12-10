@@ -92,6 +92,7 @@ Set these in the Vercel project settings, never in git:
 | `ADMIN_PHONES` | Comma-separated SA numbers with admin rights |
 | `DB_NAME` | Optional, default `bhubezi` |
 | `TOKEN_TTL_HOURS` | Optional, default 168 |
+| `SENTRY_DSN` | Optional: sends API errors to Sentry |
 
 Deploy a preview with `vercel` first, then promote it. What Vercel cannot do is
 listed in `AUDIT.md`.

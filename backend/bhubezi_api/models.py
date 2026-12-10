@@ -59,6 +59,10 @@ class PasswordChangeRequest(Api):
     new_password: str = Field(min_length=8, max_length=MAX_PASSWORD)
 
 
+class AccountDeleteRequest(Api):
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD)
+
+
 class ImageUpdateRequest(Api):
     image: str = Field(min_length=32, max_length=MAX_IMAGE_BASE64)
 

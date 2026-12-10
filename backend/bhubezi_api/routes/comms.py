@@ -45,7 +45,7 @@ async def send_message(payload: ChatMessageRequest, request: Request, user: dict
         raise HTTPException(status_code=403, detail="You cannot post in that channel")
     if payload.is_alert and user["role"] == "passenger":
         raise HTTPException(status_code=403, detail="Only drivers and marshals can send alerts")
-    limit_user(request, "message", user["id"], max_events=40, window_seconds=600)
+    await limit_user(request, "message", user["id"], max_events=40, window_seconds=600)
 
     content = clean_text(payload.content, field="Message", max_length=300)
     rank_tag = clean_text(payload.rank_tag, field="Rank", max_length=80) if payload.rank_tag and payload.rank_tag.strip() else None
@@ -84,7 +84,7 @@ async def submit_review(payload: ReviewRequest, request: Request, user: dict = D
     """One review per person per driver or marshal; a second review replaces the first."""
     if payload.target_id == user["id"]:
         raise HTTPException(status_code=422, detail="You cannot review yourself")
-    limit_user(request, "review", user["id"], max_events=20, window_seconds=3600)
+    await limit_user(request, "review", user["id"], max_events=20, window_seconds=3600)
     comment = clean_text(payload.comment, field="Comment", max_length=300) if payload.comment.strip() else ""
     await enforce_moderation(user, comment)
 

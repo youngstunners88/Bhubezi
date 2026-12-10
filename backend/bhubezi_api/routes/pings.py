@@ -30,7 +30,7 @@ async def _route_fare(origin_id: str | None, destination_id: str | None) -> int 
 async def create_ping(payload: PingCreateRequest, request: Request, user: dict = Depends(get_current_user)):
     if user["role"] != "passenger":
         raise HTTPException(status_code=403, detail="Only passengers can request a taxi")
-    limit_user(request, "ping", user["id"], max_events=10, window_seconds=3600)
+    await limit_user(request, "ping", user["id"], max_events=10, window_seconds=3600)
 
     if payload.origin_rank_id:
         if not await _rank_exists(payload.origin_rank_id):
@@ -105,7 +105,7 @@ async def accept_ping(
         raise HTTPException(status_code=403, detail="Only drivers can accept requests")
     if not user.get("verified"):
         raise HTTPException(status_code=403, detail="Get verified by a marshal before accepting requests")
-    limit_user(request, "accept", user["id"], max_events=30, window_seconds=3600)
+    await limit_user(request, "accept", user["id"], max_events=30, window_seconds=3600)
 
     ping = await _fetch_ping(ping_id)  # 404 before anything else
     price = (payload.price if payload else None) or ping.get("price")
@@ -170,7 +170,7 @@ async def update_driver_status(payload: DriverStatusRequest, request: Request, u
     """Start, update or finish a trip. Positions are only accepted while the driver is on duty."""
     if user["role"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can update a trip")
-    limit_user(request, "driver-status", user["id"], max_events=240, window_seconds=3600)
+    await limit_user(request, "driver-status", user["id"], max_events=240, window_seconds=3600)
 
     db = get_db()
     changes: dict = {"last_active": utcnow()}

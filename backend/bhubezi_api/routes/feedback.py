@@ -19,7 +19,7 @@ def _may_answer(user: dict) -> bool:
 
 @router.post("/faqs", response_model=FaqOut, status_code=201)
 async def ask_question(payload: QuestionRequest, request: Request, user: dict = Depends(get_current_user)):
-    limit_user(request, "question", user["id"], max_events=20, window_seconds=3600)
+    await limit_user(request, "question", user["id"], max_events=20, window_seconds=3600)
     question = clean_text(payload.question, field="Question", max_length=200)
     await enforce_moderation(user, question)
 
@@ -54,7 +54,7 @@ async def _fetch_faq(faq_id: str) -> dict:
 async def answer_question(faq_id: str, payload: AnswerRequest, request: Request, user: dict = Depends(get_current_user)):
     if not _may_answer(user):
         raise HTTPException(status_code=403, detail="Verified drivers and marshals can answer fare questions")
-    limit_user(request, "answer", user["id"], max_events=30, window_seconds=3600)
+    await limit_user(request, "answer", user["id"], max_events=30, window_seconds=3600)
     answer = clean_text(payload.answer, field="Answer", max_length=MAX_ANSWER)
     await enforce_moderation(user, answer)
 
@@ -73,7 +73,7 @@ async def answer_question(faq_id: str, payload: AnswerRequest, request: Request,
 @router.post("/faqs/{faq_id}/verify", response_model=FaqOut)
 async def verify_answer(faq_id: str, request: Request, user: dict = Depends(get_current_user)):
     """Confirm that an answer matches the real fare. One verification per person."""
-    limit_user(request, "verify", user["id"], max_events=60, window_seconds=3600)
+    await limit_user(request, "verify", user["id"], max_events=60, window_seconds=3600)
     faq = await _fetch_faq(faq_id)
     if not faq.get("answer"):
         raise HTTPException(status_code=422, detail="There is no answer to verify yet")
@@ -94,7 +94,7 @@ async def verify_answer(faq_id: str, request: Request, user: dict = Depends(get_
 
 @router.post("/suggestions", response_model=Suggestion, status_code=201)
 async def submit_suggestion(payload: SuggestionRequest, request: Request, user: dict = Depends(get_current_user)):
-    limit_user(request, "suggestion", user["id"], max_events=5, window_seconds=3600)
+    await limit_user(request, "suggestion", user["id"], max_events=5, window_seconds=3600)
     content = clean_text(payload.content, field="Suggestion", max_length=MAX_ANSWER)
     await enforce_moderation(user, content)
 

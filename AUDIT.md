@@ -163,9 +163,9 @@ No colour, font, radius, border or shadow was changed.
 
 These are real limits. None of them is hidden behind fake data.
 
-1. **Rate limits are per instance.** The limiter is in memory. Vercel runs several
-   instances, so a client can get a few times the limit. A shared store (e.g. Upstash
-   Redis) would make it global.
+1. **Rate limits are shared (resolved 10 Dec 2026).** Counts live in MongoDB
+   (`rate_limits`, hashed keys, TTL-expired), so every Vercel instance enforces one
+   limit. If the database is unreachable, each instance falls back to its own memory.
 2. **No push or live sockets.** Vercel functions cannot hold WebSockets. The app polls
    `/api/snapshot` every 5 s (304 when nothing changed) and stops while the tab is hidden.
 3. **Photos and voice notes live in MongoDB** as data URLs under 1 MB each. That is
@@ -181,6 +181,15 @@ These are real limits. None of them is hidden behind fake data.
 7. **Cold starts.** The first API call after a quiet spell takes longer while the Python
    function starts.
 8. **Function time limit.** Each API call must finish within 15 s (`maxDuration`).
+
+## 6b. Added after launch
+
+- **Error monitoring:** Sentry (project `bhubezi`), API errors only. No request bodies,
+  user details, query values or local variables are sent. Off unless `SENTRY_DSN` is set.
+- **Account deletion:** `DELETE /api/auth/me` (password required) removes the profile,
+  photo, pings, posts and their media, messages, suggestions and reviews. Answers they
+  gave stay, credited to "Former member". The journeys use it to delete their own test
+  accounts. There is no button for it in the app yet.
 
 ## 7. For the owner
 

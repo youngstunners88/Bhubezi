@@ -174,7 +174,7 @@ async def update_rank_status(
     db = get_db()
     if not await db.ranks.find_one({"id": rank_id}, {"_id": 0, "id": 1}):
         raise HTTPException(status_code=404, detail="That rank is not on the network")
-    limit_user(request, "rank-status", user["id"], max_events=20, window_seconds=600)
+    await limit_user(request, "rank-status", user["id"], max_events=20, window_seconds=600)
 
     capacity = parse_capacity(payload.capacity)
     status = RankStatus(
@@ -206,7 +206,7 @@ async def update_fare(
     db = get_db()
     if not await db.routes.find_one({"id": route_id}, {"_id": 0, "id": 1}):
         raise HTTPException(status_code=404, detail="That route is not on the network")
-    limit_user(request, "fare", user["id"], max_events=20, window_seconds=600)
+    await limit_user(request, "fare", user["id"], max_events=20, window_seconds=600)
     document = await db.routes.find_one_and_update(
         {"id": route_id},
         {"$set": {"fare": payload.fare, "fare_updated_by": user["id"], "fare_updated_at": utcnow()}},
