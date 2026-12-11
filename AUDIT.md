@@ -171,9 +171,12 @@ These are real limits. None of them is hidden behind fake data.
    limit. If the database is unreachable, each instance falls back to its own memory.
 2. **No push or live sockets.** Vercel functions cannot hold WebSockets. The app polls
    `/api/snapshot` every 5 s (304 when nothing changed) and stops while the tab is hidden.
-3. **Photos and voice notes live in MongoDB.** Uploads arrive as data URLs under 1 MB.
-   The API decodes them and stores raw bytes in the `images` collection, served by
-   cacheable GET routes. Moving them to object storage is residual R3 (see below).
+3. **Photos and voice notes live in a private Vercel Blob store (since 11 Dec 2026).**
+   Uploads arrive as data URLs under 1 MB and go to `bhubezi-media`; the API streams them
+   from the same URLs as before, cached a day by browsers and an hour by Vercel's CDN.
+   Older media is read from MongoDB until `migrate_media.py` has copied it. Hobby
+   includes 1 GB, 2,000 uploads and 10,000 reads a month; past that Blob pauses for 30 days
+   (uploads and uncached views answer 503) and nothing is charged.
 4. **Taxi photos from onboarding are stored privately (decided 10 Dec 2026).** The
    front and side photos go to `PUT /api/auth/vehicle-photo`, one per request, as
    private media. Only the driver and people who may verify drivers can load them, at
@@ -210,14 +213,20 @@ Done: the database (Atlas integration), `JWT_SECRET`, `ADMIN_PHONES`, `SENTRY_DS
 pytest in CI, the live journeys, live Lighthouse, and production
 (https://bhubezi-chi.vercel.app, PRs #1 and #2).
 
-Left (the five residual launch risks, R1–R5). `ops/scripts/residuals.py` reports
-which are open from evidence in code. The questions for the owner are in
-`docs/decisions.md`, and the plan to close all five is the `launch-hygiene` skill.
-The prompt for that session is in `docs/prompts/launch-hygiene.md`.
-1. Decide on limits 4 and 5.
-2. Delete the old `E2E ...` test accounts in Atlas (see `ops/CONTEXT.md`).
-3. Choose an SMS provider for OTP and password reset.
-4. Approve wording for a POPIA privacy notice and an in-app delete-account button.
+The five residual launch risks (R1–R5) were closed on 10–11 Dec 2026, in PRs
+youngstunners88/Bhubezi#7, #8 and #9, with the owner's decisions recorded in
+`docs/decisions.md`. `ops/scripts/residuals.py` checks each one from the code and from a
+named test, and CI fails if any reopens.
+
+Still open for the owner:
+1. **Purge the legacy media copies in MongoDB.** Copying to Blob is verified item by
+   item. Deleting the MongoDB originals (`migrate_media.py --mode purge --yes`) waits for
+   your confirmation.
+2. **SMS** stays off. Recovery codes replace it until you approve a provider and the
+   spend (Twilio listed US$0.1355 per SMS to a South African mobile on 10 Dec 2026).
+3. **Hobby limits:** Blob includes 1 GB, 2,000 uploads and 10,000 uncached reads a month.
+   Past that, Blob pauses for 30 days at no charge, and uploads answer 503. Hobby is for
+   personal, non-commercial use.
 
 ## 8. How the docs are organised
 

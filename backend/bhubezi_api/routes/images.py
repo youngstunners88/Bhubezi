@@ -14,7 +14,9 @@ from ..media import MediaUnavailable, get_media
 
 router = APIRouter(prefix="/api/images", tags=["images"])
 
-PUBLIC_CACHE = "public, max-age=86400"
+# Browsers keep media a day; Vercel's CDN an hour (it saves Blob reads, and erased media
+# leaves the CDN within the hour).
+PUBLIC_CACHE = "public, max-age=86400, s-maxage=3600"
 REDIRECT_TTL_S = 3600
 
 

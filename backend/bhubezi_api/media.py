@@ -4,8 +4,16 @@ Every upload goes through `get_media().put(...)`, every view through the existin
 routes (which serve bytes or redirect to `url(...)`), and every erasure through
 `delete(...)`. The adapter is chosen from the environment:
 
-- `BLOB_READ_WRITE_TOKEN` set: `BlobMediaStore` (Vercel Blob, through its REST API).
-- otherwise: `MongoMediaStore` (bytes in the `images` collection: the legacy store).
+- `BLOB_READ_WRITE_TOKEN` set: `LayeredMediaStore`: new media goes to `BlobMediaStore`
+  (Vercel Blob, through its REST API); media from before the switch-over is still read
+  from the legacy `images` collection until `media_migration` has copied it.
+- `BHUBEZI_MEDIA=memory`: an in-process store, for local development only.
+- otherwise: `LegacyMongoMedia`, read-only. Uploads answer 503: MongoDB never receives
+  media bytes again (residual R3).
+
+The Blob store is private (decision `media-storage`): `BLOB_ACCESS` says how the store
+was created and defaults to `private`. A private store's media is streamed by the API
+after its own checks, so browsers never talk to Blob directly.
 
 Tests swap in `FakeMediaStore` with `set_media(...)`.
 
@@ -27,8 +35,6 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
-
-from bson import Binary
 
 from .db import get_db
 from .util import utcnow
@@ -72,17 +78,14 @@ def blob_pathname(key: str) -> str:
 # ---------------------------------------------------------------------------- Mongo
 
 
-class MongoMediaStore:
-    """The legacy store: raw bytes in MongoDB's `images` collection."""
+class LegacyMongoMedia:
+    """Media from before the Blob switch-over, in MongoDB's `images` collection. Read and
+    delete only: nothing writes media bytes to MongoDB any more."""
 
     public = False
 
     async def put(self, key: str, data: bytes, content_type: str, *, private: bool = False) -> None:
-        await get_db().images.update_one(
-            {"_id": key},
-            {"$set": {"content_type": content_type, "data": Binary(data), "updated_at": utcnow(), "private": private}},
-            upsert=True,
-        )
+        raise MediaUnavailable("No media store is configured (BLOB_READ_WRITE_TOKEN is missing)")
 
     async def get(self, key: str) -> StoredMedia | None:
         doc = await get_db().images.find_one({"_id": key})
@@ -96,6 +99,8 @@ class MongoMediaStore:
     async def delete(self, keys: list[str]) -> None:
         if keys:
             await get_db().images.delete_many({"_id": {"$in": list(keys)}})
+            # Migration records (`media_migration`) for these keys mean nothing once erased.
+            await get_db().media.delete_many({"_id": {"$in": list(keys)}})
 
 
 # ---------------------------------------------------------------------------- Fake
@@ -142,14 +147,17 @@ class BlobMediaStore:
     The token is never logged.
     """
 
-    public = True
-
-    def __init__(self, token: str, *, opener=None) -> None:
+    def __init__(self, token: str, *, access: str = "private", opener=None) -> None:
         parts = token.split("_")
         if len(parts) < 4 or not parts[3]:
             raise ValueError("BLOB_READ_WRITE_TOKEN is not in the expected form")
+        if access not in ("private", "public"):
+            raise ValueError("BLOB_ACCESS must be private or public")
         self._token = token
         self.store_id = parts[3]
+        #: A Blob store is private or public as a whole, fixed when it is created.
+        self.access = access
+        self.public = access == "public"
         self._open = opener or urllib.request.urlopen
 
     def _host(self, access: str) -> str:
@@ -173,7 +181,9 @@ class BlobMediaStore:
             raise MediaUnavailable("Blob is unreachable") from exc
 
     async def put(self, key: str, data: bytes, content_type: str, *, private: bool = False) -> None:
-        access = "private" if private else "public"
+        # A private store takes only private blobs; a public one keeps private media private
+        # by never handing out its URL (see `url`).
+        access = self.access
         pathname = blob_pathname(key)
         url = f"{BLOB_API}/?{urllib.parse.urlencode({'pathname': pathname})}"
         headers = {
@@ -190,6 +200,7 @@ class BlobMediaStore:
                 "$set": {
                     "pathname": pathname,
                     "access": access,
+                    "private": private,
                     "content_type": content_type,
                     "size": len(data),
                     "updated_at": utcnow(),
@@ -211,7 +222,7 @@ class BlobMediaStore:
 
     async def url(self, key: str, ttl_s: int = 3600) -> str | None:
         meta = await get_db().media.find_one({"_id": key})
-        if meta is None or meta.get("access") != "public":
+        if meta is None or meta.get("access") != "public" or meta.get("private"):
             return None
         stamp = int(meta["updated_at"].timestamp()) if meta.get("updated_at") else 0
         return f"{self._host('public')}/{meta['pathname']}?v={stamp}"
@@ -227,7 +238,35 @@ class BlobMediaStore:
         await get_db().media.delete_many({"_id": {"$in": list(keys)}})
 
 
+# ---------------------------------------------------------------------------- layered
+
+
+class LayeredMediaStore:
+    """New media in `primary`; reads fall back to `legacy` until the migration copies it."""
+
+    def __init__(self, primary: MediaStore, legacy: MediaStore) -> None:
+        self.primary = primary
+        self.legacy = legacy
+        self.public = primary.public
+
+    async def put(self, key: str, data: bytes, content_type: str, *, private: bool = False) -> None:
+        await self.primary.put(key, data, content_type, private=private)
+
+    async def get(self, key: str) -> StoredMedia | None:
+        item = await self.primary.get(key)
+        return item if item is not None else await self.legacy.get(key)
+
+    async def url(self, key: str, ttl_s: int = 3600) -> str | None:
+        return await self.primary.url(key, ttl_s)
+
+    async def delete(self, keys: list[str]) -> None:
+        await self.primary.delete(keys)
+        await self.legacy.delete(keys)
+
+
 # ---------------------------------------------------------------------------- choice
+
+_dev_memory: FakeMediaStore | None = None
 
 _override: MediaStore | None = None
 
@@ -241,7 +280,13 @@ def set_media(store: MediaStore | None) -> None:
 def get_media() -> MediaStore:
     if _override is not None:
         return _override
+    global _dev_memory
     token = os.environ.get("BLOB_READ_WRITE_TOKEN", "").strip()
     if token:
-        return BlobMediaStore(token)
-    return MongoMediaStore()
+        access = os.environ.get("BLOB_ACCESS", "private").strip() or "private"
+        return LayeredMediaStore(BlobMediaStore(token, access=access), LegacyMongoMedia())
+    if os.environ.get("BHUBEZI_MEDIA") == "memory":
+        if _dev_memory is None:
+            _dev_memory = FakeMediaStore()
+        return LayeredMediaStore(_dev_memory, LegacyMongoMedia())
+    return LegacyMongoMedia()

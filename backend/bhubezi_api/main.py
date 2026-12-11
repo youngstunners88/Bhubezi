@@ -15,6 +15,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from . import __version__
 from .config import get_settings
 from .db import ensure_indexes, get_db, ping
+from .media import MediaUnavailable, get_media
+from .media_migration import run_if_due as migrate_media_if_due
 from .monitoring import init_monitoring
 from .routes import auth, comms, feedback, images, network, pings, social, verification
 from .security import AuthNotConfigured
@@ -107,6 +109,11 @@ def create_app() -> FastAPI:
         logger.error("Database error: %s", exc)
         return JSONResponse(status_code=503, content={"detail": "The network is busy. Please try again shortly."})
 
+    @app.exception_handler(MediaUnavailable)
+    async def on_media_unavailable(_: Request, exc: MediaUnavailable):
+        logger.warning("Media store unavailable: %s", exc)
+        return JSONResponse(status_code=503, content={"detail": "Photos are unavailable right now. Try again shortly."})
+
     @app.exception_handler(RuntimeError)
     async def on_runtime_error(_: Request, exc: RuntimeError):
         if "not configured" in str(exc):
@@ -130,6 +137,10 @@ def create_app() -> FastAPI:
                 body["stale_test_accounts"] = await count_stale(db)
             except PyMongoError:
                 body["stale_test_accounts"] = None
+            # Legacy media still in MongoDB (a dry run unless MEDIA_MIGRATION says otherwise).
+            migration = await migrate_media_if_due(get_db(), get_media())
+            if migration is not None:
+                body["media_migration"] = migration
         return body
 
     for module in (auth, comms, verification, network, pings, social, feedback, images):

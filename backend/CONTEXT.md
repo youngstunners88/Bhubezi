@@ -21,9 +21,14 @@ package is `bhubezi_api/`. `main.py` exports `app`, and Vercel loads it through
 - `erasure.py`: `erase_user`, the **only** code that deletes a person, and
   `USER_REFERENCES`, every collection the app writes with its user-id fields.
   `tests/test_erasure.py` fails if a collection is missing from it or a uid survives.
-- `media.py`: the media store. `get_media()` gives `BlobMediaStore` when
-  `BLOB_READ_WRITE_TOKEN` is set, else `MongoMediaStore` (legacy bytes in `images`).
-  Tests use `FakeMediaStore` through `set_media`. Never write media anywhere else.
+- `media.py`: the media store. With `BLOB_READ_WRITE_TOKEN`, `get_media()` gives a
+  `LayeredMediaStore`: writes go to `BlobMediaStore` (a private store: the API streams
+  every item after its own checks), reads fall back to `LegacyMongoMedia` (the old
+  `images` collection, read and delete only). Without the token uploads answer 503.
+  Never write media bytes to MongoDB: `residuals.py` fails on `Binary(` or a write to
+  `db.images`. Tests get a fake Blob through the autouse `blob` fixture in conftest.
+- `media_migration.py`: moves legacy media to Blob in small verified batches from
+  `/api/health`; `MEDIA_MIGRATION` is `dry-run` (default), `copy` or `purge`.
 - `identity.py`: the identity channel (recovery codes now, SMS later behind the same
   interface) and the `auth_events` audit log (hashed IP, 180-day TTL, no secrets).
 - `testaccounts.py`: journey accounts marked by `X-Bhubezi-E2E`, the sweeper and the
@@ -77,6 +82,13 @@ package is `bhubezi_api/`. `main.py` exports `app`, and Vercel loads it through
   would erase live journey accounts in the middle of a run (a test guards it).
 - A new collection must be added to `erasure.USER_REFERENCES` and to the list in
   `db.reset_for_tests`, or `test_erasure.py` fails.
+- With the async pymongo driver, `aggregate(...)` is a coroutine: write
+  `async for doc in await coll.aggregate(...)`. Housekeeping that "never raises" hides
+  this, so give it a test that asserts its output appears.
+- A Vercel Blob store is private or public as a whole, fixed at creation: the access
+  header of every put must match the store (`BLOB_ACCESS`). Verify migrated copies
+  against Blob itself (`store.primary`), never through the layered fallback, which
+  would read MongoDB's original and pass every copy.
 
 ## Checks
 

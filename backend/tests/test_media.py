@@ -1,4 +1,4 @@
-"""The media store: adapter choice, the Vercel Blob REST calls, and redirects that keep the old URLs."""
+"""The media store: adapter choice, the Vercel Blob REST calls, legacy reads, and no media bytes in MongoDB."""
 
 from __future__ import annotations
 
@@ -6,10 +6,20 @@ import io
 import json
 
 import pytest
+from bson import Binary
 from conftest import PNG, PNG_DATA_URL
 
 from bhubezi_api import media as media_module
-from bhubezi_api.media import BlobMediaStore, FakeMediaStore, MongoMediaStore, blob_pathname, get_media
+from bhubezi_api.media import (
+    BlobMediaStore,
+    FakeMediaStore,
+    LayeredMediaStore,
+    LegacyMongoMedia,
+    MediaUnavailable,
+    blob_pathname,
+    get_media,
+)
+from bhubezi_api.util import utcnow
 
 TOKEN = "vercel_blob_rw_StoreAbc123_secretpart"
 
@@ -35,27 +45,44 @@ class FakeBlobHttp:
 
 
 @pytest.fixture
-def blob():
+def blob_http():
     http = FakeBlobHttp()
     return BlobMediaStore(TOKEN, opener=http), http
 
 
-def test_the_environment_chooses_the_adapter(monkeypatch):
+async def test_the_environment_chooses_the_adapter(monkeypatch):
+    media_module.set_media(None)
     monkeypatch.delenv("BLOB_READ_WRITE_TOKEN", raising=False)
-    assert isinstance(get_media(), MongoMediaStore)
+    monkeypatch.delenv("BHUBEZI_MEDIA", raising=False)
+    monkeypatch.delenv("BLOB_ACCESS", raising=False)
+    assert isinstance(get_media(), LegacyMongoMedia)
+    with pytest.raises(MediaUnavailable):  # without Blob nothing can be stored, and never in MongoDB
+        await get_media().put("avatar:user12345", PNG, "image/png")
+
     monkeypatch.setenv("BLOB_READ_WRITE_TOKEN", TOKEN)
     store = get_media()
-    assert isinstance(store, BlobMediaStore) and store.store_id == "StoreAbc123"
+    assert isinstance(store, LayeredMediaStore) and isinstance(store.legacy, LegacyMongoMedia)
+    assert isinstance(store.primary, BlobMediaStore) and store.primary.store_id == "StoreAbc123"
+    assert store.primary.access == "private" and store.public is False  # decision media-storage
+    monkeypatch.setenv("BLOB_ACCESS", "public")
+    assert get_media().public is True
     with pytest.raises(ValueError):
         BlobMediaStore("not-a-token")
+    with pytest.raises(ValueError):
+        BlobMediaStore(TOKEN, access="secret")
+
+    monkeypatch.delenv("BLOB_READ_WRITE_TOKEN")
+    monkeypatch.setenv("BHUBEZI_MEDIA", "memory")
+    assert isinstance(get_media().primary, FakeMediaStore)  # local development only
 
 
 def test_blob_paths_have_no_colons():
     assert blob_pathname("post:abc:front") == "media/post/abc/front"
 
 
-async def test_blob_put_url_and_delete(blob, database):
-    store, http = blob
+async def test_blob_put_url_and_delete_on_a_public_store(database):
+    http = FakeBlobHttp()
+    store = BlobMediaStore(TOKEN, access="public", opener=http)
     await store.put("avatar:user12345", PNG, "image/png")
     method, url, headers, body = http.requests[-1]
     assert method == "PUT" and url.startswith("https://vercel.com/api/blob/?pathname=media%2Favatar%2Fuser12345")
@@ -75,11 +102,14 @@ async def test_blob_put_url_and_delete(blob, database):
     assert await database.media.count_documents({}) == 0
 
 
-async def test_private_blob_media_never_gets_a_public_url(blob, database):
-    store, http = blob
+async def test_private_blob_media_never_gets_a_public_url(blob_http, database):
+    store, http = blob_http
     await store.put("vehicle:user12345:front", PNG, "image/jpeg", private=True)
     assert http.requests[-1][2]["x-vercel-blob-access"] == "private"
     assert await store.url("vehicle:user12345:front") is None
+    public = BlobMediaStore(TOKEN, access="public", opener=http)
+    await public.put("vehicle:user12345:side", PNG, "image/jpeg", private=True)
+    assert await public.url("vehicle:user12345:side") is None  # private media on a public store stays private
     item = await store.get("vehicle:user12345:front")
     assert http.requests[-1][1] == "https://StoreAbc123.private.blob.vercel-storage.com/media/vehicle/user12345/front"
     assert http.requests[-1][2]["authorization"] == f"Bearer {TOKEN}"
@@ -123,3 +153,28 @@ async def test_an_unreachable_store_is_a_clean_503(client, register):
         assert res.status_code == 503 and "unavailable" in res.json()["detail"]
     finally:
         media_module.set_media(None)
+
+
+async def test_media_bytes_never_go_to_mongodb(client, register, database, blob):
+    """Residual R3: uploads land in the media store, and MongoDB keeps no bytes."""
+    person = await register("driver")
+    assert (await person.put("/api/auth/profile-image", {"image": PNG_DATA_URL})).status_code == 200
+    post = (await person.post("/api/posts", {"content": "photo", "image": PNG_DATA_URL})).json()
+    assert (await person.put("/api/auth/vehicle-photo", {"side": "front", "image": PNG_DATA_URL})).status_code == 200
+    assert {f"avatar:{person.id}", f"post:{post['id']}", f"vehicle:{person.id}:front"} <= set(blob.items)
+    assert await database.images.count_documents({}) == 0
+    assert (await client.get(f"/api/images/post/{post['id']}")).content == PNG
+
+    media_module.set_media(LegacyMongoMedia())  # no Blob configured: refuse, never fall back to MongoDB
+    res = await person.put("/api/auth/profile-image", {"image": PNG_DATA_URL})
+    assert res.status_code == 503 and await database.images.count_documents({}) == 0
+
+
+async def test_legacy_media_is_still_served_until_migrated(client, register, database):
+    person = await register()
+    await database.images.insert_one(
+        {"_id": f"avatar:{person.id}", "content_type": "image/png", "data": Binary(PNG), "updated_at": utcnow()}
+    )
+    res = await client.get(f"/api/images/avatar/{person.id}")
+    assert res.status_code == 200 and res.content == PNG
+    assert "s-maxage=3600" in res.headers["cache-control"]
