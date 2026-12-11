@@ -30,7 +30,9 @@ async def _scan(database, ids: list[str]) -> list[str]:
 
 async def test_erase_user_leaves_nothing_in_any_collection(client, register, verified_driver, admin, database):
     driver = await verified_driver("Erased Driver")  # avatar, verification by the admin
-    passenger = await register(name="Erased Passenger")
+    passenger = await register(name="Erased Passenger", referredBy=driver.id)  # a referral between them
+    for side in ("front", "side"):
+        assert (await driver.put("/api/auth/vehicle-photo", {"side": side, "image": PNG_DATA_URL})).status_code == 200
     other_passenger = await register(name="Stays Passenger")
     other_driver = await verified_driver("Stays Driver")
     marshal = await register("marshal", name="Stays Marshal")
@@ -81,7 +83,20 @@ async def test_erase_user_leaves_nothing_in_any_collection(client, register, ver
 
     # The scan must see them first, in every collection that holds people's data.
     before = {hit.split(":")[0] for hit in await _scan(database, [driver.id, passenger.id, admin.id])}
-    expected = {"users", "posts", "pings", "messages", "reviews", "faqs", "suggestions", "rank_statuses", "routes", "images", "auth_events"}
+    expected = {
+        "users",
+        "posts",
+        "pings",
+        "messages",
+        "reviews",
+        "faqs",
+        "suggestions",
+        "rank_statuses",
+        "routes",
+        "images",
+        "auth_events",
+        "referrals",
+    }
     assert expected <= before, expected - before
 
     media = get_media()

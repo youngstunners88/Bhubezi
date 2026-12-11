@@ -20,6 +20,16 @@ proxies to `http://127.0.0.1:8000`.
   Vercel's request body limit is 4.5 MB. Voice notes upload as data URLs under 1 MB.
 - **Traffic** levels come from recent traffic and police alerts (`lib/traffic.ts`). They
   are never random.
+- **Account & privacy** (`AccountPrivacy.tsx`, opened from the points button's monthly
+  record): the POPIA notice (`PrivacyNotice.tsx`, owner-approved wording; change it only
+  with the owner), a new recovery code, and Delete my account (`DELETE /api/auth/me`).
+- **Recovery codes** (`RecoveryCode.tsx`): shown once after sign-up or a reset, never
+  stored by the app. Older accounts are asked once (`bhubezi_recovery_prompted`).
+  "Forgot password?" on the sign-in screen is step `-1` of `OnboardingFlow`.
+- **Private media** (driver taxi photos) load with `fetchPrivateImage` (bearer token →
+  object URL, revoked on unmount). A plain `<img src>` cannot send the token.
+- **Referrals:** `?ref=<id>` is kept in localStorage (`bhubezi_ref`) until sign-up sends
+  it as `referredBy`.
 - **Map:** Leaflet is installed from npm and loads lazily (`LazyRouteMap.tsx`).
 - **PWA:** `public/sw.js` never caches `/api`. Navigation is network-first and
   `/assets` is cache-first.
@@ -47,6 +57,11 @@ accepted masks in `ops/design-baseline/`.
 
 ## Rules
 
+- Something new on a protected screen goes out of the layout flow (for example
+  `absolute top-full`) so the screen does not shift, and only with the owner's approval
+  of the design-check diff image. The POPIA consent line on onboarding step 2 is the example.
+- Journeys must answer the recovery-code dialog (`saveRecoveryCode`) after every sign-up.
+- A journey name must have no commas: `docs/decisions.md` lists `Enforced by:` tests with commas.
 - No `console.log` in shipped code.
 - Add a runtime dependency only with a clear reason. The app has to work on low data.
 - A GPS request goes out only when the person turns tracking on, and only one at a time.

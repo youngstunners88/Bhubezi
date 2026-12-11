@@ -263,4 +263,5 @@ export interface PendingPerson {
   vouchesReceived: number;
   vouchesRequired: number;
   vouchedByMe: boolean;
+  vehiclePhotoUrls?: { front?: string; side?: string };
 }

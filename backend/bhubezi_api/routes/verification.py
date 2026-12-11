@@ -9,10 +9,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi.responses import Response
 
 from ..db import get_db
+from ..media import MediaUnavailable, get_media
 from ..models import Api, Message, PendingUser
+from ..referrals import reward_referral
 from ..security import VOUCHES_REQUIRED, get_current_user, is_admin, is_trusted_driver, may_verify_drivers
 from ..serializers import award_points, pending_user_out
 from ..util import utcnow
@@ -64,6 +67,8 @@ async def review_driver(
     )
     if result.modified_count == 0:
         raise HTTPException(status_code=404, detail="There is no driver waiting for verification with that id")
+    if payload.decision == "approve":
+        await reward_referral(target_id)
     verb = "verified" if payload.decision == "approve" else "rejected"
     return Message(message=f"Driver {verb}.")
 
@@ -95,6 +100,29 @@ async def vouch_for_marshal(target_id: str, request: Request, user: dict = Depen
     vouches = len((target or {}).get("vouches") or [])
     if target and not target.get("verified") and vouches >= VOUCHES_REQUIRED:
         await db.users.update_one({"id": target_id}, {"$set": {"verified": True, "verification_status": "approved"}})
+        await reward_referral(target_id)
         return Message(message="Sharp! This marshal now has enough vouches to run the rank.")
     remaining = max(0, VOUCHES_REQUIRED - vouches)
     return Message(message=f"Vouch recorded. {remaining} more needed before this marshal is legitimate.")
+
+
+@router.get("/drivers/{target_id}/vehicle-photo/{side}")
+async def vehicle_photo(
+    side: Literal["front", "side"],
+    target_id: str = Path(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
+    user: dict = Depends(get_current_user),
+):
+    """A driver's taxi photo: only for that driver, legitimate marshals and admins.
+
+    Private media never gets a public URL; the bytes pass through this route after the
+    check and are never cached by shared caches.
+    """
+    if user["id"] != target_id and not may_verify_drivers(user):
+        raise HTTPException(status_code=403, detail="Only a legitimate marshal or an admin can see taxi photos")
+    try:
+        item = await get_media().get(f"vehicle:{target_id}:{side}")
+    except MediaUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Photos are unavailable right now. Try again shortly.") from exc
+    if item is None:
+        raise HTTPException(status_code=404, detail="No taxi photo")
+    return Response(content=item.data, media_type=item.content_type, headers={"Cache-Control": "private, max-age=300"})

@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import type { PendingPerson } from '../types';
+import { fetchPrivateImage } from '../lib/api';
 import { ThumbsUp, ThumbsDown, User, Shield } from 'lucide-react';
 
 interface Props {
@@ -10,6 +11,46 @@ interface Props {
   onApprove: (id: string) => void;
   onReject?: (id: string) => void;
 }
+
+/** A driver's taxi photos are private: they load with the reviewer's token and show only when present. */
+const TaxiPhotos: React.FC<{ person: PendingPerson }> = ({ person }) => {
+  const [urls, setUrls] = useState<{ side: 'front' | 'side'; url: string }[]>([]);
+  const sources = person.vehiclePhotoUrls;
+  const front = sources?.front;
+  const side = sources?.side;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const made: string[] = [];
+    const wanted = ([['front', front], ['side', side]] as const).filter((entry): entry is readonly ['front' | 'side', string] => !!entry[1]);
+    Promise.all(
+      wanted.map(async ([label, path]) => {
+        try {
+          const url = await fetchPrivateImage(path, controller.signal);
+          made.push(url);
+          return { side: label, url };
+        } catch {
+          return null;
+        }
+      }),
+    ).then(loaded => {
+      if (!controller.signal.aborted) setUrls(loaded.filter((item): item is { side: 'front' | 'side'; url: string } => item !== null));
+    });
+    return () => {
+      controller.abort();
+      made.forEach(url => URL.revokeObjectURL(url));
+    };
+  }, [front, side]);
+
+  if (urls.length === 0) return null;
+  return (
+    <div className="flex gap-2">
+      {urls.map(({ side: label, url }) => (
+        <img key={label} src={url} alt={`Taxi ${label} photo of ${person.name}`} className="flex-1 min-w-0 h-24 object-cover rounded-xl border-2 border-black" />
+      ))}
+    </div>
+  );
+};
 
 /**
  * The Security Queue. The server only sends people to those allowed to act on
@@ -53,6 +94,7 @@ const VerificationQueue: React.FC<Props> = ({ title, people, mode, onApprove, on
                 </div>
               )}
             </div>
+            {mode === 'review' && <TaxiPhotos person={person} />}
             <div className="flex gap-2">
               <button
                 onClick={() => onApprove(person.id)}

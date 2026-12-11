@@ -6,6 +6,7 @@ import type { PingRequest } from './components/PassengerDashboard';
 import OnboardingFlow from './components/Onboarding/OnboardingFlow';
 import SuspensionModal from './components/SuspensionModal';
 import GeoTrackingModal from './components/GeoTrackingModal';
+import { RecoveryCodePrompt, RecoveryCodeShown } from './components/RecoveryCode';
 
 // Each role only downloads its own dashboard; the Tavern, Ranks and the hub load when opened.
 const DriverDashboard = lazy(() => import('./components/DriverDashboard'));
@@ -14,7 +15,8 @@ const MarshalDashboard = lazy(() => import('./components/MarshalDashboard'));
 const SocialFeed = lazy(() => import('./components/SocialFeed'));
 const Leaderboard = lazy(() => import('./components/Leaderboard'));
 const FeedbackHub = lazy(() => import('./components/FeedbackHub'));
-import { MapPin, MessageSquare, Trophy, LogOut, ShieldAlert, Sparkles, X, History, HelpCircle } from 'lucide-react';
+const AccountPrivacy = lazy(() => import('./components/AccountPrivacy'));
+import { MapPin, MessageSquare, Trophy, LogOut, ShieldAlert, Sparkles, X, History, HelpCircle, ShieldCheck } from 'lucide-react';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useGeolocation } from './hooks/useGeolocation';
 import { useSnapshot } from './hooks/useSnapshot';
@@ -37,6 +39,24 @@ import {
 import { downscaleImage } from './lib/media';
 
 const POSITION_INTERVAL_MS = 15000;
+const RECOVERY_PROMPTED_KEY = 'bhubezi_recovery_prompted';
+
+/** The one-time "create a recovery code" prompt is shown once per account on this phone. */
+const wasPrompted = (userId: string) => {
+  try {
+    return (localStorage.getItem(RECOVERY_PROMPTED_KEY) || '').split(',').includes(userId);
+  } catch {
+    return true;
+  }
+};
+const markPrompted = (userId: string) => {
+  try {
+    const seen = (localStorage.getItem(RECOVERY_PROMPTED_KEY) || '').split(',').filter(Boolean);
+    localStorage.setItem(RECOVERY_PROMPTED_KEY, [...seen.filter(id => id !== userId), userId].slice(-20).join(','));
+  } catch {
+    // Private mode: the prompt may show again next visit.
+  }
+};
 const rankName = (id: string) => TAXI_RANKS.find(r => r.id === id)?.name || id;
 
 const App: React.FC = () => {
@@ -48,6 +68,9 @@ const App: React.FC = () => {
   const [showGeoModal, setShowGeoModal] = useState(false);
   const [activeTab, setActiveTab] = useState<'home' | 'social' | 'leaderboard'>('home');
   const [showFeedbackHub, setShowFeedbackHub] = useState(false);
+  const [showAccount, setShowAccount] = useState(false);
+  const [freshRecoveryCode, setFreshRecoveryCode] = useState<string | null>(null);
+  const [recoveryPromptDone, setRecoveryPromptDone] = useState(false);
   const [randomVerse] = useState(() => BIBLE_VERSES[Math.floor(Math.random() * BIBLE_VERSES.length)]);
 
   const isOnline = useOnlineStatus();
@@ -77,6 +100,7 @@ const App: React.FC = () => {
     setActiveTab('home');
     setShowFeedbackHub(false);
     setShowStatsModal(false);
+    setShowAccount(false);
     stopTracking();
   }, [stopTracking]);
 
@@ -147,6 +171,11 @@ const App: React.FC = () => {
     setTokenState(response.accessToken);
     setActiveTab('home');
     if (isNewAccount) setShowTutorial(true);
+    // Shown once, after the protected onboarding screens: never kept by the app.
+    if (response.recoveryCode) {
+      setFreshRecoveryCode(response.recoveryCode);
+      markPrompted(response.user.id);
+    }
   };
 
   // ---------- Passenger ----------
@@ -299,6 +328,7 @@ const App: React.FC = () => {
   }
 
   const role: UserRoleType = user.role;
+  const askForRecoveryCode = me?.hasRecoveryCode === false && !recoveryPromptDone && !freshRecoveryCode && !wasPrompted(me.id);
   // The server only reports a suspension while it is still running.
   const suspendedUntil = user.suspensionEndDate ?? null;
   const showSuspensionModal = suspendedUntil !== null && dismissedSuspension !== suspendedUntil;
@@ -489,8 +519,28 @@ const App: React.FC = () => {
               </p>
               <p className="text-[9px] font-bold uppercase text-green-700/60">A message of grace for your service</p>
             </div>
+            <button
+              onClick={() => { setShowStatsModal(false); setShowAccount(true); }}
+              className="bg-black text-yellow-400 py-4 font-black uppercase italic text-xs tracking-widest flex items-center justify-center gap-2 border-t-4 border-black"
+            >
+              <ShieldCheck size={16} /> ACCOUNT &amp; PRIVACY
+            </button>
           </div>
         </div>
+      )}
+
+      {showAccount && (
+        <Suspense fallback={null}>
+          <AccountPrivacy
+            onClose={() => setShowAccount(false)}
+            onDeleted={message => { signOut(); alert(message); }}
+          />
+        </Suspense>
+      )}
+
+      {freshRecoveryCode && <RecoveryCodeShown code={freshRecoveryCode} onDone={() => setFreshRecoveryCode(null)} />}
+      {askForRecoveryCode && (
+        <RecoveryCodePrompt onDone={() => { markPrompted(me.id); setRecoveryPromptDone(true); void refresh(); }} />
       )}
 
       <main className="flex-1 overflow-y-auto pb-24 p-5 no-scrollbar">

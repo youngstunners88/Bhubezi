@@ -47,6 +47,7 @@ class RegisterRequest(Api):
     vehicle_plate: str | None = Field(default=None, max_length=12)
     age: int | None = Field(default=None, ge=13, le=120)
     gender: str | None = Field(default=None, max_length=20)
+    referred_by: str | None = Field(default=None, max_length=64)  # the `?ref=` of a share link
 
 
 class LoginRequest(Api):
@@ -74,6 +75,13 @@ class PasswordResetRequest(Api):
 
 
 class ImageUpdateRequest(Api):
+    image: str = Field(min_length=32, max_length=MAX_IMAGE_BASE64)
+
+
+class VehiclePhotoRequest(Api):
+    """One taxi photo per request: Vercel caps a request body at 4.5 MB."""
+
+    side: Literal["front", "side"]
     image: str = Field(min_length=32, max_length=MAX_IMAGE_BASE64)
 
 
@@ -357,6 +365,11 @@ class LeaderboardEntry(Api):
     review_count: int = 0
 
 
+class VehiclePhotoUrls(Api):
+    front: str | None = None
+    side: str | None = None
+
+
 class PendingUser(Api):
     id: str
     name: str
@@ -366,6 +379,7 @@ class PendingUser(Api):
     vouches_received: int = 0
     vouches_required: int = 0
     vouched_by_me: bool = False
+    vehicle_photo_urls: VehiclePhotoUrls | None = None  # private: fetched with the viewer's token
 
 
 class ChatMessageOut(Api):

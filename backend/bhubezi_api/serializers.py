@@ -17,6 +17,7 @@ from .models import (
     Suspension,
     UserProfile,
     Vehicle,
+    VehiclePhotoUrls,
     WashPhotoUrls,
 )
 from .security import VOUCHES_REQUIRED, avatar_url_for, is_admin, utcnow
@@ -216,4 +217,19 @@ def pending_user_out(doc: dict, viewer_id: str | None) -> PendingUser:
         vouches_received=len(vouches),
         vouches_required=VOUCHES_REQUIRED,
         vouched_by_me=viewer_id in vouches,
+        vehicle_photo_urls=vehicle_photo_urls(doc),
     )
+
+
+def vehicle_photo_urls(doc: dict) -> VehiclePhotoUrls | None:
+    """Taxi photos are private: these URLs answer only the driver, verifiers and admins."""
+    stamps = doc.get("vehicle_photos") or {}
+    if not stamps:
+        return None
+    uid = doc.get("id", "")
+
+    def url(side: str) -> str | None:
+        stamp = stamps.get(side)
+        return f"/api/verification/drivers/{uid}/vehicle-photo/{side}?v={int(stamp.timestamp())}" if stamp else None
+
+    return VehiclePhotoUrls(front=url("front"), side=url("side"))

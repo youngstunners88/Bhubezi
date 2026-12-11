@@ -26,7 +26,9 @@ from ..models import (
     TokenResponse,
     UserProfile,
     Vehicle,
+    VehiclePhotoRequest,
 )
+from ..referrals import record_referral
 from ..security import (
     _DUMMY_HASH,
     AuthNotConfigured,
@@ -37,6 +39,7 @@ from ..security import (
     hash_password,
     limit_user,
     limiter,
+    require_roles,
     verify_password,
 )
 from ..serializers import own_profile
@@ -131,6 +134,7 @@ async def register(payload: RegisterRequest, request: Request):
         await db.users.insert_one(user)
     except DuplicateKeyError as exc:
         raise HTTPException(status_code=400, detail="This phone number already has an account. Please sign in.") from exc
+    user["referred_by"] = await record_referral(user, payload.referred_by)
     # The recovery code is shown once, right after sign-up, and stored only as a hash.
     code = await get_channel().issue(user, "recovery")
     await audit(request, "recovery_issued", user["id"])
@@ -203,6 +207,23 @@ async def upload_profile_image(
         changes["verification_status"] = "pending"
     await db.users.update_one({"id": user["id"]}, {"$set": changes})
     return own_profile({**user, **changes})
+
+
+@router.put("/auth/vehicle-photo", response_model=UserProfile)
+async def upload_vehicle_photo(
+    payload: VehiclePhotoRequest,
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """A driver's taxi photo (front or side) for verification. Stored privately."""
+    require_roles(user, "driver")
+    await limit_user(request, "vehicle-photo", user["id"], max_events=12, window_seconds=3600)
+    content_type, raw = decode_image(payload.image)
+    await get_media().put(f"vehicle:{user['id']}:{payload.side}", raw, content_type, private=True)
+    now = utcnow()
+    await get_db().users.update_one({"id": user["id"]}, {"$set": {f"vehicle_photos.{payload.side}": now}})
+    photos = {**(user.get("vehicle_photos") or {}), payload.side: now}
+    return own_profile({**user, "vehicle_photos": photos})
 
 
 @router.put("/auth/password", response_model=Message)

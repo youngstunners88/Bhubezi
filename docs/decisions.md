@@ -24,7 +24,7 @@ Question: Should the taxi front and side photos taken at driver sign-up be store
 Options: (a) store them through the media store and show them to marshals in the verification queue; (b) keep the screen, which is part of the protected design, but stop asking for photos that go nowhere. That needs the owner's approval of the design change.
 Recommended: (a). Marshals verify drivers, and a photo of the taxi is evidence for that. Option (a) keeps the original screen pixel-identical; option (b) changes a protected screen.
 Ceiling: each photo is under 1 MB, and the request body limit for Vercel functions is 4.5 MB, so send one photo per request.
-Enforced by:
+Enforced by: backend/tests/test_vehicle_photos.py::test_taxi_photos_are_stored_privately_and_shown_to_verifiers, backend/tests/test_vehicle_photos.py::test_taxi_photos_are_hidden_from_everyone_else, backend/tests/test_vehicle_photos.py::test_only_drivers_upload_taxi_photos_and_bad_input_is_refused
 
 ## referral-rewards
 
@@ -35,7 +35,7 @@ Question: Should "+50 per sign-up" be a real, counted reward, or should the clai
 Options: (a) count it: a `?ref=` sign-up gives the referrer +50 once, only after the new account is verified (drivers and marshals) or has completed its first trip (passengers), with a cap per day; (b) remove the points claim and keep sharing.
 Recommended: (a) with the anti-farming rules, because the original shows the reward and no feature of the original may be lost.
 Ceiling: none from outside services.
-Enforced by:
+Enforced by: backend/tests/test_referrals.py::test_a_passenger_referral_pays_once_on_the_first_confirmed_trip, backend/tests/test_referrals.py::test_a_driver_referral_pays_only_when_verified, backend/tests/test_referrals.py::test_unknown_or_malformed_referrers_are_ignored, backend/tests/test_referrals.py::test_referral_rewards_are_capped_per_day
 
 ## identity-channel
 
@@ -68,7 +68,7 @@ Question: Approve the wording of the in-app POPIA privacy notice and the delete-
 Options: the draft that the launch-hygiene session writes (see that skill), shown on a new privacy screen outside the protected screens.
 Recommended: approve the draft, or edit it.
 Ceiling: none. Legal review is the owner's call.
-Enforced by:
+Enforced by: backend/tests/test_erasure.py::test_delete_account_uses_the_erasure_path, backend/tests/test_erasure.py::test_erase_user_leaves_nothing_in_any_collection, frontend/e2e/journeys.spec.ts::passenger: register and ping a taxi then reset the password and delete the account in the app
 
 ## test-pollution
 
