@@ -69,7 +69,7 @@ function humanise(field: string): string {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PUT';
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
   signal?: AbortSignal;
 }
@@ -177,12 +177,16 @@ export interface ApiMe {
   currentStreak: number;
   averageRating?: number | null;
   reviewCount: number;
+  /** False for accounts made before recovery codes existed: they are asked once to create one. */
+  hasRecoveryCode?: boolean;
 }
 
 export interface ApiToken {
   accessToken: string;
   tokenType: string;
   user: ApiMe;
+  /** Shown once: right after sign-up and after a password reset. Never stored by the app. */
+  recoveryCode?: string | null;
 }
 
 export interface ApiRank {
@@ -292,6 +296,8 @@ export interface ApiPendingUser {
   vouchesReceived: number;
   vouchesRequired: number;
   vouchedByMe: boolean;
+  /** Private taxi photos: fetched with the viewer's token, never public URLs. */
+  vehiclePhotoUrls?: { front?: string | null; side?: string | null } | null;
 }
 
 export interface ApiMessage {
@@ -345,4 +351,12 @@ export interface Snapshot {
   messages: ApiMessage[];
   marshals: ApiMarshal[];
   activeDrivers: ApiActiveDriver[];
+}
+
+/** Fetch a private image (sent with the bearer token) and return an object URL for <img src>. */
+export async function fetchPrivateImage(path: string, signal?: AbortSignal): Promise<string> {
+  const token = getToken();
+  const response = await fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal, cache: 'no-store' });
+  if (!response.ok) throw new ApiError(response.status, describeError(response.status, null));
+  return URL.createObjectURL(await response.blob());
 }

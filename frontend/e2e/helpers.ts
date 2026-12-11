@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 export const PHOTO = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'photo.jpg');
 export const PASSWORD = 'e2e-Pass-1234';
+export const NEW_PASSWORD = 'e2e-Reset-5678';
 
 /** A fresh SA mobile number per run, so journeys never collide with real people or each other. */
 export function freshPhone(): string {
@@ -59,13 +60,38 @@ export async function closeGuide(page: Page) {
   }
 }
 
+/** After sign-up or a password reset the app shows the recovery code once: read it and confirm it was saved. */
+export async function saveRecoveryCode(page: Page): Promise<string> {
+  await expect(page.getByText('SAVE YOUR RECOVERY CODE')).toBeVisible();
+  const code = (await page.getByText(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/).textContent())?.trim() ?? '';
+  expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+  await page.getByRole('button', { name: 'I SAVED IT' }).click();
+  return code;
+}
+
+/** Delete the signed-in account the way a person does: points → Account & privacy → Delete my account. */
+export async function deleteAccountInApp(page: Page, password: string) {
+  await page.getByRole('button', { name: /points\. Open monthly record/ }).click();
+  await page.getByRole('button', { name: /ACCOUNT & PRIVACY/ }).click();
+  await expect(page.getByText('YOUR PRIVACY (POPIA)')).toBeVisible();
+  await page.getByLabel('Password to delete account').fill(password);
+  await page.getByLabel('Type DELETE to confirm').fill('DELETE');
+  await page.getByRole('button', { name: 'DELETE MY ACCOUNT' }).click();
+  await expect(page.getByText('WHO ARE YOU?')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('bhubezi_token'))).toBeNull();
+}
+
 /** Remove the account a journey created, so test runs leave nothing behind. */
 export async function deleteOwnAccount(page: Page) {
   const token = await page.evaluate(() => localStorage.getItem('bhubezi_token')).catch(() => null);
   if (!token) return;
-  const res = await page.request.delete('/api/auth/me', {
-    data: { password: PASSWORD },
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  expect(res.status(), 'test account deleted').toBe(200);
+  // A journey that reset its password and then failed still cleans up.
+  for (const password of [PASSWORD, NEW_PASSWORD]) {
+    const res = await page.request.delete('/api/auth/me', {
+      data: { password },
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.status() === 200) return;
+  }
+  expect.soft(false, 'test account deleted').toBe(true);
 }

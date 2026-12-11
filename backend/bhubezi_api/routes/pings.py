@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..db import get_db
 from ..models import MAX_MESSAGE, DriverStatusRequest, Message, PingAcceptRequest, PingCreateRequest, PingOut, UserProfile
+from ..referrals import reward_referral
 from ..security import enforce_moderation, get_current_user, limit_user
 from ..serializers import award_points, load_people, own_profile, ping_out
 from ..util import clean_text, new_id, utcnow
@@ -135,6 +136,8 @@ async def confirm_pickup(ping_id: str, user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=409, detail="This request is already closed")
     await get_db().users.update_one({"id": user["id"]}, {"$inc": {"trips_completed": 1}})
     await award_points(user["id"], "Collected by a taxi" if is_owner else "Collected a passenger", 20)
+    if is_owner:
+        await reward_referral(user["id"])  # a passenger qualifies on their first confirmed trip
     return await _ping_view(ping_id)
 
 

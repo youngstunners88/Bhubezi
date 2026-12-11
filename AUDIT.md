@@ -158,7 +158,7 @@ at 213 pixels. Any difference outside the accepted masks in `ops/design-baseline
 | Marshal | 213 (0.07 %) | Same header icon (463 in the first comparison, which also had small differences in the data shown) |
 | Leaderboard | 2,821 (0.9 %) | "WEEKLY SPOTLIGHT" became "SPOTLIGHT", and titles come from real points; the data is not weekly |
 | Onboarding step 1 | 31 % | Same styling; the required SIGN IN button makes the centred column taller, so everything sits about 40 px higher |
-| Onboarding step 2 | 27 % | Same styling; the required PHONE and PASSWORD fields |
+| Onboarding step 2 | 28 % | Same styling; the required PHONE and PASSWORD fields, and (11 Dec 2026, owner approved with the diff image) the POPIA consent line under NEXT: 1,856 pixels, out of the layout flow so the form does not move |
 
 No colour, font, radius, border or shadow was changed.
 
@@ -174,11 +174,14 @@ These are real limits. None of them is hidden behind fake data.
 3. **Photos and voice notes live in MongoDB.** Uploads arrive as data URLs under 1 MB.
    The API decodes them and stores raw bytes in the `images` collection, served by
    cacheable GET routes. Moving them to object storage is residual R3 (see below).
-4. **Taxi photos from onboarding are not stored.** The front and side photos a driver
-   takes at sign-up have no backend endpoint; the original only kept them in memory.
-   Taxi-wash photos *are* stored. This needs an owner decision.
-5. **Referral sign-up points are not tracked.** The original showed "+50 per sign-up",
-   but nothing counted sign-ups. The share link works; the reward does not exist yet.
+4. **Taxi photos from onboarding are stored privately (decided 10 Dec 2026).** The
+   front and side photos go to `PUT /api/auth/vehicle-photo`, one per request, as
+   private media. Only the driver and people who may verify drivers can load them, at
+   `GET /api/verification/drivers/{id}/vehicle-photo/{side}`; the Security Queue shows them.
+5. **Referral points are counted, with limits (decided 10 Dec 2026).** A `?ref=` link is
+   kept until sign-up. The referrer gets +50 once the newcomer qualifies (a confirmed
+   ride, an approved driver, or a marshal with three vouches), at most 10 per 24 hours,
+   never for referring themselves. `backend/bhubezi_api/referrals.py`.
 6. **Offline is read-only.** The service worker serves the app shell and the last
    reference data (ranks, routes, fares). Actions are not queued offline. The original's
    queue only stored them in the browser and never sent them anywhere.
@@ -193,7 +196,13 @@ These are real limits. None of them is hidden behind fake data.
 - **Account deletion:** `DELETE /api/auth/me` (password required) removes the profile,
   photo, pings, posts and their media, messages, suggestions and reviews. Answers they
   gave stay, credited to "Former member". The journeys use it to delete their own test
-  accounts. There is no button for it in the app yet.
+  accounts. Since 11 Dec 2026 it is in the app (points → Account & privacy → Delete my
+  account) and goes through `erasure.erase_user`, which clears every collection in
+  `USER_REFERENCES`; the passenger journey deletes its account that way.
+- **Privacy notice (POPIA):** the owner-approved notice is in Account & privacy and
+  linked from onboarding step 2.
+- **Password reset:** a recovery code is shown once at sign-up (and on request);
+  "Forgot password?" on the sign-in screen sets a new password with it. No SMS.
 
 ## 7. For the owner
 

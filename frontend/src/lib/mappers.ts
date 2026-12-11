@@ -231,6 +231,7 @@ export function toPending(p: ApiPendingUser): PendingPerson {
     vouchesReceived: p.vouchesReceived,
     vouchesRequired: p.vouchesRequired,
     vouchedByMe: p.vouchedByMe,
+    vehiclePhotoUrls: p.vehiclePhotoUrls ? { front: p.vehiclePhotoUrls.front ?? undefined, side: p.vehiclePhotoUrls.side ?? undefined } : undefined,
   };
 }
 

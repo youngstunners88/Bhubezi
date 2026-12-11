@@ -188,6 +188,8 @@ def fixtures() -> dict:
             "currentStreak": 1,
             "averageRating": None,
             "reviewCount": 0,
+            # Has a recovery code, so the one-time "save your recovery code" prompt never covers a protected screen.
+            "hasRecoveryCode": True,
         }
 
     snapshot = {
