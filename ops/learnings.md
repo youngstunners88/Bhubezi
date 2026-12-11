@@ -21,6 +21,102 @@ Format:
 
 ---
 
+## 2026-12-11: Launch hygiene (R1–R5), what broke on the way
+
+One lesson per residual, from PRs #7, #8 and #9.
+
+### R5: a legacy cutoff in the future would have erased live journey accounts
+
+- **Broke:** 4 tests failed when `testaccounts.LEGACY_CUTOFF` was set to the next day.
+  Accounts named like journey accounts and created *today* counted as legacy leftovers.
+  In production the sweeper would have erased the journeys' own accounts mid-run.
+- **Why:** the cutoff was picked as "after the guard ships" instead of a moment already
+  in the past when the code is written.
+- **Rule:** a cutoff that decides what gets erased must be in the past when it ships.
+- **Lives in:** `backend/tests/test_testaccounts.py::test_legacy_cutoff_is_in_the_past`,
+  `backend/CONTEXT.md` (Gotchas).
+- **Source:** youngstunners88/Bhubezi#7.
+
+### R4: one new line on a protected screen moved the whole screen
+
+- **Broke:** design-check failed onboarding step 2 with 46,395 new pixels when the POPIA
+  consent line was added. The column is vertically centred, so one line shifted
+  every field about 20 px.
+- **Why:** the line was added to the layout flow of a centred column.
+- **Rule:** put an addition to a protected screen out of the layout flow (for example
+  `absolute top-full`), so only its own pixels change. Accept the mask only after the
+  owner has seen the diff image. With that change the diff fell to 1,856 pixels, and the
+  owner approved it.
+- **Lives in:** `frontend/CONTEXT.md` (Rules), `ops/design-baseline/accepted.json`.
+- **Source:** youngstunners88/Bhubezi#8.
+
+### R4: a comma in a journey's name broke the residual check
+
+- **Broke:** `residuals.py` reported the passenger journey as a missing test. Its name
+  contained commas, and `Enforced by:` lists are split on commas.
+- **Why:** test names are free text, but the decisions file has a comma-separated format.
+- **Rule:** journey names have no commas.
+- **Lives in:** `frontend/CONTEXT.md` (Rules); `residuals.py` fails loudly when it happens.
+- **Source:** youngstunners88/Bhubezi#8.
+
+### R2: the recovery-code dialog would block every journey
+
+- **Broke:** after sign-up, the one-time recovery-code dialog (z-index above the guide)
+  covers the dashboard, so the journeys' next click lands on the dialog.
+- **Why:** a new modal on a flow that the journeys drive.
+- **Rule:** journeys answer the recovery-code dialog (`saveRecoveryCode`) after every
+  sign-up or reset. A new modal on a journey path needs its journey step in the same PR.
+- **Lives in:** `frontend/e2e/helpers.ts`, `frontend/CONTEXT.md` (Rules).
+- **Source:** youngstunners88/Bhubezi#8.
+
+### R3: a Blob store is private or public as a whole
+
+- **Broke:** PR 1's Blob adapter put public and private blobs into one store and
+  redirected browsers to public URLs. Vercel's docs say access is fixed per store at
+  creation, and the owner chose a private store, so public puts would have failed after
+  the switch-over.
+- **Why:** the adapter was written from the SDK's per-call `access` option, before the
+  store existed.
+- **Rule:** set the store's access once (`BLOB_ACCESS`, default private) and send it on
+  every put. Smoke-test put, get and delete against the real store before shipping. A
+  private store streams through the API, so the CSP needs no Blob host.
+- **Lives in:** `backend/bhubezi_api/media.py`,
+  `backend/tests/test_media.py::test_the_environment_chooses_the_adapter`,
+  `backend/CONTEXT.md` (Gotchas).
+- **Source:** youngstunners88/Bhubezi#9.
+
+### R3: a hidden error in housekeeping, and a verification that could not fail
+
+- **Broke:** the migration report never appeared, because async pymongo's `aggregate`
+  was not awaited and the never-raise wrapper swallowed the error. Separately, verifying
+  a copy through the layered store would have read MongoDB's original whenever Blob had
+  nothing, so every copy would have "verified".
+- **Why:** code that must never break a request also never shows its failures. And
+  "read it back" went through a fallback.
+- **Rule:** give never-raise housekeeping a test that asserts its output. Verify copies
+  against the target store alone, with a test where the target corrupts data.
+- **Lives in:** `backend/tests/test_media_migration.py`, `backend/CONTEXT.md` (Gotchas).
+- **Source:** youngstunners88/Bhubezi#9.
+
+### R1: a loop of sign-ups hit the register rate limit
+
+- **Broke:** the referral-cap test registered 11 people and got 429 from the register
+  limit.
+- **Why:** rate limits are shared in MongoDB and are only reset per test.
+- **Rule:** a test that registers more people than a limit allows clears `rate_limits`
+  inside its loop. It never raises or removes the limit.
+- **Lives in:** `backend/tests/test_referrals.py::test_referral_rewards_are_capped_per_day`.
+- **Source:** youngstunners88/Bhubezi#8.
+
+### Ops: ruff from the repo root reformats the ops scripts
+
+- **Broke:** `ruff format ops/scripts` from the repo root rewrote 7 files with ruff's
+  default config.
+- **Why:** CI lints `ops/scripts` with `backend/pyproject.toml`.
+- **Rule:** lint and format the ops scripts from `backend/` with `--config pyproject.toml`.
+- **Lives in:** `ops/CONTEXT.md`.
+- **Source:** this session.
+
 ## 2026-12-10: AUDIT.md described the media residual wrongly
 
 - **Broke:** the launch-hygiene brief, which followed AUDIT.md §6.3, said media sat in

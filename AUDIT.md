@@ -213,14 +213,20 @@ Done: the database (Atlas integration), `JWT_SECRET`, `ADMIN_PHONES`, `SENTRY_DS
 pytest in CI, the live journeys, live Lighthouse, and production
 (https://bhubezi-chi.vercel.app, PRs #1 and #2).
 
-Left (the five residual launch risks, R1–R5). `ops/scripts/residuals.py` reports
-which are open from evidence in code. The questions for the owner are in
-`docs/decisions.md`, and the plan to close all five is the `launch-hygiene` skill.
-The prompt for that session is in `docs/prompts/launch-hygiene.md`.
-1. Decide on limits 4 and 5.
-2. Delete the old `E2E ...` test accounts in Atlas (see `ops/CONTEXT.md`).
-3. Choose an SMS provider for OTP and password reset.
-4. Approve wording for a POPIA privacy notice and an in-app delete-account button.
+The five residual launch risks (R1–R5) were closed on 10–11 Dec 2026, in PRs
+youngstunners88/Bhubezi#7, #8 and #9, with the owner's decisions recorded in
+`docs/decisions.md`. `ops/scripts/residuals.py` checks each one from the code and from a
+named test, and CI fails if any reopens.
+
+Still open for the owner:
+1. **Purge the legacy media copies in MongoDB.** Copying to Blob is verified item by
+   item. Deleting the MongoDB originals (`migrate_media.py --mode purge --yes`) waits for
+   your confirmation.
+2. **SMS** stays off. Recovery codes replace it until you approve a provider and the
+   spend (Twilio listed US$0.1355 per SMS to a South African mobile on 10 Dec 2026).
+3. **Hobby limits:** Blob includes 1 GB, 2,000 uploads and 10,000 uncached reads a month.
+   Past that, Blob pauses for 30 days at no charge, and uploads answer 503. Hobby is for
+   personal, non-commercial use.
 
 ## 8. How the docs are organised
 

@@ -82,6 +82,13 @@ package is `bhubezi_api/`. `main.py` exports `app`, and Vercel loads it through
   would erase live journey accounts in the middle of a run (a test guards it).
 - A new collection must be added to `erasure.USER_REFERENCES` and to the list in
   `db.reset_for_tests`, or `test_erasure.py` fails.
+- With the async pymongo driver, `aggregate(...)` is a coroutine: write
+  `async for doc in await coll.aggregate(...)`. Housekeeping that "never raises" hides
+  this, so give it a test that asserts its output appears.
+- A Vercel Blob store is private or public as a whole, fixed at creation: the access
+  header of every put must match the store (`BLOB_ACCESS`). Verify migrated copies
+  against Blob itself (`store.primary`), never through the layered fallback, which
+  would read MongoDB's original and pass every copy.
 
 ## Checks
 

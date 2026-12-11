@@ -5,7 +5,9 @@ the ops scripts, the design baseline and the learnings log:
 
 - `scripts/`: standard-library Python (3.11+) that works with or without Claude. Tokens
   come only from the environment (`VERCEL`, `SENTRY_TOKEN`, `gh`'s login) and are never
-  printed. CI lints them with the backend's ruff rules.
+  printed. CI lints them with the backend's ruff rules: run
+  `.venv/bin/ruff format --config pyproject.toml ../ops/scripts` from `backend/`, never
+  ruff from the repo root (its default config reformats every script).
   - `ship.py <pr>`: the standing rule. Waits for CI and Vercel, merges only if clear,
     waits for production, then checks it. `--dry-run` never merges.
   - `prod_check.py`: health, the journeys and new Sentry issues for the live release.
