@@ -219,14 +219,45 @@ youngstunners88/Bhubezi#7, #8 and #9, with the owner's decisions recorded in
 named test, and CI fails if any reopens.
 
 Still open for the owner:
-1. **Purge the legacy media copies in MongoDB.** Copying to Blob is verified item by
-   item. Deleting the MongoDB originals (`migrate_media.py --mode purge --yes`) waits for
+1. **Legacy media: nothing to purge.** The dry run after the switch-over found 0 items
+   in MongoDB's `images`: the only stored media belonged to old journey accounts, which
+   the test-account sweeper erased. If any ever appear, copying is verified item by item,
+   and deleting MongoDB originals (`migrate_media.py --mode purge --yes`) still waits for
    your confirmation.
 2. **SMS** stays off. Recovery codes replace it until you approve a provider and the
    spend (Twilio listed US$0.1355 per SMS to a South African mobile on 10 Dec 2026).
 3. **Hobby limits:** Blob includes 1 GB, 2,000 uploads and 10,000 uncached reads a month.
    Past that, Blob pauses for 30 days at no charge, and uploads answer 503. Hobby is for
    personal, non-commercial use.
+
+## 7b. Launch hygiene closed (11 Dec 2026)
+
+`python3 ops/scripts/residuals.py` on `main` at 1796af5, after PRs
+youngstunners88/Bhubezi#7, #8 and #9 shipped:
+
+```text
+CLOSED  R1  Undecided product surfaces (onboarding taxi photos, referral rewards)
+          + onboarding-taxi-photos: (a) Store the taxi front and side photos privately and show them to marshals with verification rights. (enforced by backend/tests/test_vehicle_photos.py::test_taxi_photos_are_stored_privately_and_shown_to_verifiers, backend/tests/test_vehicle_photos.py::test_taxi_photos_are_hidden_from_everyone_else, backend/tests/test_vehicle_photos.py::test_only_drivers_upload_taxi_photos_and_bad_input_is_refused)
+          + referral-rewards: (a) Count +50 per referred account once it qualifies (driver/marshal verified, or a passenger's first confirmed trip), capped at 10 per referrer per day, no self-referral. (enforced by backend/tests/test_referrals.py::test_a_passenger_referral_pays_once_on_the_first_confirmed_trip, backend/tests/test_referrals.py::test_a_driver_referral_pays_only_when_verified, backend/tests/test_referrals.py::test_unknown_or_malformed_referrers_are_ignored, backend/tests/test_referrals.py::test_referral_rewards_are_capped_per_day)
+CLOSED  R2  Identity channel (password reset / OTP)
+          + identity-channel: (b) One-time recovery codes now, behind an IdentityChannel interface so SMS is a provider swap later. No SMS spend approved. (enforced by backend/tests/test_identity.py::test_password_reset_with_the_recovery_code, backend/tests/test_identity.py::test_reset_does_not_reveal_whether_a_phone_is_registered, backend/tests/test_identity.py::test_reset_locks_a_phone_after_five_wrong_codes, backend/tests/test_identity.py::test_auth_events_record_without_secrets)
+CLOSED  R3  Media stored in MongoDB
+          + no media bytes written to MongoDB
+          + media-storage: (a) A new private-by-default Vercel Blob store connected to Bhubezi; old URLs keep working as redirects; purging Mongo copies is a separate confirmed step. (enforced by backend/tests/test_media.py::test_media_bytes_never_go_to_mongodb, backend/tests/test_media.py::test_the_environment_chooses_the_adapter, backend/tests/test_media.py::test_legacy_media_is_still_served_until_migrated, backend/tests/test_media_migration.py::test_the_migration_is_a_dry_run_by_default, backend/tests/test_media_migration.py::test_a_copy_that_does_not_verify_is_never_recorded_or_purged, backend/tests/test_media_migration.py::test_purge_is_a_separate_mode_and_deletes_only_verified_copies)
+CLOSED  R4  Compliance (in-app account deletion, POPIA notice)
+          + popia-notice: Approve the drafted POPIA notice and delete-account wording, shown on an Account & privacy screen; a one-line consent link at onboarding step 2 only after the owner sees the design diff. (enforced by backend/tests/test_erasure.py::test_delete_account_uses_the_erasure_path, backend/tests/test_erasure.py::test_erase_user_leaves_nothing_in_any_collection, frontend/e2e/journeys.spec.ts::passenger: register and ping a taxi then reset the password and delete the account in the app)
+CLOSED  R5  Test pollution in production
+          + test-pollution: (a) Erase legacy `E2E PASSENGER|DRIVER|MARSHAL` accounts created before the guard shipped through erase_user, and mark new journey accounts as test accounts (E2E_SECRET) that expire after 2 h. (enforced by backend/tests/test_testaccounts.py::test_sweeper_erases_expired_test_accounts_but_never_unmarked_ones, backend/tests/test_testaccounts.py::test_legacy_journey_leftovers_are_erased_only_before_the_cutoff, backend/tests/test_testaccounts.py::test_health_reports_stale_test_accounts, backend/tests/test_erasure.py::test_erase_user_leaves_nothing_in_any_collection)
+
+0 of 5 residuals open (allowed: 0)
+```
+
+The same day, production passed prod-check (health `"database":"ok"`,
+`stale_test_accounts` 0, `media_migration` with 0 legacy items; 3 of 3 journeys,
+including resetting a password with the recovery code and deleting an account in the
+app; no new Sentry issues). design-check passed 8 of 8 screens, with the owner-approved
+POPIA mask on onboarding step 2. CI runs `residuals.py` with no allowance, so any
+residual that reopens fails the build.
 
 ## 8. How the docs are organised
 
