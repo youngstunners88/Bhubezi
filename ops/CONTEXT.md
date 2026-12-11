@@ -47,8 +47,14 @@ The files it covers sit where their tools expect them:
   - `E2E_SECRET`: sensitive, production and preview. Marks journey accounts as test
     accounts. To run the journeys with it, the value has to be in your shell's
     environment; Vercel never shows a sensitive value again, so if it is lost, replace it.
-  - Optional: `DB_NAME`, `TOKEN_TTL_HOURS`, `BLOB_READ_WRITE_TOKEN` (switches media to
-    Vercel Blob; see `backend/bhubezi_api/media.py`).
+  - `BLOB_READ_WRITE_TOKEN`: added by the private Blob store `bhubezi-media` (all three
+    environments). Without it the API cannot store media at all (uploads answer 503):
+    MongoDB never receives media bytes. `BLOB_ACCESS` (default `private`) must match how
+    the store was created.
+  - `MEDIA_MIGRATION` (production only, set by `ops/scripts/migrate_media.py`): `dry-run`
+    (the default), `copy` or `purge`. See runbook item 9.
+  - Optional: `DB_NAME`, `TOKEN_TTL_HOURS`. Locally, `BHUBEZI_MEDIA=memory` keeps media in
+    the API process.
 - **Monitoring:** Sentry project `bhubezi` collects API errors only, with no tracing.
 
 ## Runbook
@@ -75,6 +81,13 @@ The files it covers sit where their tools expect them:
    when it is above 0. The code is `backend/bhubezi_api/testaccounts.py`.
 7. **Lighthouse from a cloud session:** Chrome must be told about the proxy, as in
    `--chrome-flags="--headless --no-sandbox --proxy-server=$HTTPS_PROXY"`.
+9. **Legacy media** (photos and voice notes from before 11 Dec 2026 still in MongoDB's
+   `images`): `/api/health` reports `media_migration`. `python3 ops/scripts/migrate_media.py`
+   prints it; `--mode copy` sets `MEDIA_MIGRATION=copy`, redeploys production and drives
+   verified copies (sha256 read back from Blob; MongoDB keeps its copy). It stops if the
+   items exceed the Hobby Blob quota. `--mode purge --yes` deletes only MongoDB copies whose
+   Blob copy still verifies, and only after the owner confirms it. Set `--mode dry-run`
+   when done. Reads fall back to MongoDB until an item is copied, so nothing breaks meanwhile.
 8. **A cloud session starts** with `.claude/hooks/session-start.sh`. It installs the
    backend venv and `npm ci` in `frontend/` (only when their manifests change). It
    never starts MongoDB; pytest runs in CI.

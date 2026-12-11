@@ -171,9 +171,12 @@ These are real limits. None of them is hidden behind fake data.
    limit. If the database is unreachable, each instance falls back to its own memory.
 2. **No push or live sockets.** Vercel functions cannot hold WebSockets. The app polls
    `/api/snapshot` every 5 s (304 when nothing changed) and stops while the tab is hidden.
-3. **Photos and voice notes live in MongoDB.** Uploads arrive as data URLs under 1 MB.
-   The API decodes them and stores raw bytes in the `images` collection, served by
-   cacheable GET routes. Moving them to object storage is residual R3 (see below).
+3. **Photos and voice notes live in a private Vercel Blob store (since 11 Dec 2026).**
+   Uploads arrive as data URLs under 1 MB and go to `bhubezi-media`; the API streams them
+   from the same URLs as before, cached a day by browsers and an hour by Vercel's CDN.
+   Older media is read from MongoDB until `migrate_media.py` has copied it. Hobby
+   includes 1 GB, 2,000 uploads and 10,000 reads a month; past that Blob pauses for 30 days
+   (uploads and uncached views answer 503) and nothing is charged.
 4. **Taxi photos from onboarding are stored privately (decided 10 Dec 2026).** The
    front and side photos go to `PUT /api/auth/vehicle-photo`, one per request, as
    private media. Only the driver and people who may verify drivers can load them, at

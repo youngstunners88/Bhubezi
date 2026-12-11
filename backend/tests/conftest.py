@@ -25,6 +25,7 @@ security.BCRYPT_ROUNDS = 4  # fast hashes in tests; production keeps 12
 from bhubezi_api.config import get_settings  # noqa: E402
 from bhubezi_api.db import ensure_indexes, get_db, reset_for_tests  # noqa: E402
 from bhubezi_api.main import create_app  # noqa: E402
+from bhubezi_api.media import FakeMediaStore, LayeredMediaStore, LegacyMongoMedia, set_media  # noqa: E402
 from bhubezi_api.seed import seed_reference_data  # noqa: E402
 
 ADMIN_PHONE = "0820000000"
@@ -50,6 +51,15 @@ async def database():
     await ensure_indexes(db)
     await seed_reference_data(db)
     yield db
+
+
+@pytest.fixture(autouse=True)
+def blob():
+    """Production's layout: new media in a Blob-like store, old media read from MongoDB."""
+    fake = FakeMediaStore()
+    set_media(LayeredMediaStore(fake, LegacyMongoMedia()))
+    yield fake
+    set_media(None)
 
 
 @pytest.fixture

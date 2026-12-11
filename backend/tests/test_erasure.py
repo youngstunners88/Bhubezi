@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import base64
 
-from conftest import PASSWORD, PNG_DATA_URL
+from bson import Binary
+from conftest import PASSWORD, PNG, PNG_DATA_URL
 
 from bhubezi_api.erasure import USER_REFERENCES, erase_user
 from bhubezi_api.media import FakeMediaStore, get_media
+from bhubezi_api.util import utcnow
 
 WEBM_DATA_URL = "data:audio/webm;base64," + base64.b64encode(b"\x1aE\xdf\xa3" + b"\x00" * 64).decode()
 PING = {"originRankId": "bree", "destinationRankId": "bara", "message": "At the main gate"}
@@ -28,11 +30,15 @@ async def _scan(database, ids: list[str]) -> list[str]:
     return found
 
 
-async def test_erase_user_leaves_nothing_in_any_collection(client, register, verified_driver, admin, database):
+async def test_erase_user_leaves_nothing_in_any_collection(client, register, verified_driver, admin, database, blob):
     driver = await verified_driver("Erased Driver")  # avatar, verification by the admin
     passenger = await register(name="Erased Passenger", referredBy=driver.id)  # a referral between them
     for side in ("front", "side"):
         assert (await driver.put("/api/auth/vehicle-photo", {"side": side, "image": PNG_DATA_URL})).status_code == 200
+    # A photo from before the Blob switch-over, still in MongoDB until it is migrated.
+    await database.images.insert_one(
+        {"_id": f"avatar:{passenger.id}", "content_type": "image/png", "data": Binary(PNG), "updated_at": utcnow()}
+    )
     other_passenger = await register(name="Stays Passenger")
     other_driver = await verified_driver("Stays Driver")
     marshal = await register("marshal", name="Stays Marshal")
@@ -103,6 +109,7 @@ async def test_erase_user_leaves_nothing_in_any_collection(client, register, ver
     for person in (driver, passenger, admin):
         assert await erase_user(database, media, person.id)
     assert await _scan(database, [driver.id, passenger.id, admin.id]) == []
+    assert not [key for key in blob.items if any(uid in key for uid in (driver.id, passenger.id, admin.id))]
 
     # What stays, stays without them.
     marshal_doc = await database.users.find_one({"id": marshal.id})
