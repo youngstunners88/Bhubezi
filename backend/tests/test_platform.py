@@ -6,6 +6,7 @@ import pathlib
 import re
 
 import pytest
+from starlette.requests import Request
 
 from bhubezi_api import security
 from bhubezi_api.config import ConfigError, get_settings
@@ -190,3 +191,15 @@ def test_monitoring_never_sends_bodies_or_user_details(monkeypatch):
     assert seen["data_collection"]["http_bodies"] == []
     assert seen["data_collection"]["user_info"] is False
     assert seen["data_collection"]["stack_frame_variables"] is False
+
+
+def test_client_ip_can_come_from_a_trusted_proxy_header(monkeypatch):
+    def ip(headers):
+        raw = [(k.encode(), v.encode()) for k, v in headers.items()]
+        return security.client_ip(Request({"type": "http", "headers": raw, "client": ("10.0.0.9", 1)}))
+
+    monkeypatch.delenv("CLIENT_IP_HEADER", raising=False)
+    assert ip({"x-forwarded-for": "1.1.1.1, 2.2.2.2"}) == "1.1.1.1"
+    monkeypatch.setenv("CLIENT_IP_HEADER", "CF-Connecting-IP")
+    assert ip({"x-forwarded-for": "6.6.6.6", "cf-connecting-ip": "3.3.3.3"}) == "3.3.3.3"
+    assert ip({"x-forwarded-for": "6.6.6.6"}) == "10.0.0.9"  # never a header the caller can forge

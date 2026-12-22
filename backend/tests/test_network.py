@@ -25,6 +25,9 @@ async def test_snapshot_etag_saves_data(client):
     first = await client.get("/api/snapshot")
     again = await client.get("/api/snapshot", headers={"If-None-Match": first.headers["etag"]})
     assert again.status_code == 304 and again.content == b""
+    # nginx marks the ETag weak when it compresses the reply; polls must still get a 304.
+    weak = await client.get("/api/snapshot", headers={"If-None-Match": f"W/{first.headers['etag']}"})
+    assert weak.status_code == 304
 
 
 async def test_signed_in_snapshot_never_leaks_phones_or_hashes(register):

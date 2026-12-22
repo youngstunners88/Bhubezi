@@ -57,3 +57,18 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm audit --audit-level=high
+
+  # The self-hosted stack (ops/dokploy): it builds, starts, and serves the same headers as vercel.json.
+  docker:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: ops/dokploy/docker-compose.yml:ops/dokploy/local.override.yml
+      # Throwaway values for this run only.
+      MONGO_PASSWORD: ci-only-password
+      JWT_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --detach --build --wait --wait-timeout 120
+      - run: python3 ops/scripts/stack_check.py http://127.0.0.1:8080
+      - if: failure()
+        run: docker compose logs --tail 100

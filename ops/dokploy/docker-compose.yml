@@ -1,0 +1,66 @@
+# Bhubezi on one server, for Dokploy (Compose Path: ops/dokploy/docker-compose.yml).
+# Setup and the move from Vercel: docs/dokploy-migration.md.
+# Nothing here publishes a port. Add the domain in Dokploy's Domains tab: service bhubezi-web, port 8080.
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  bhubezi-web:
+    build:
+      context: ../..
+      dockerfile: ops/dokploy/web.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      bhubezi-api: { condition: service_started }
+    logging: *logging
+
+  bhubezi-api:
+    build:
+      context: ../..
+      dockerfile: ops/dokploy/api.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      bhubezi-mongo: { condition: service_healthy }
+    environment:
+      APP_ENV: production
+      MONGODB_URI: mongodb://bhubezi:${MONGO_PASSWORD:?set MONGO_PASSWORD, for example with openssl rand -hex 32}@bhubezi-mongo:27017/?authSource=admin
+      DB_NAME: ${DB_NAME:-bhubezi}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET, for example with openssl rand -hex 48}
+      TOKEN_TTL_HOURS: ${TOKEN_TTL_HOURS:-168}
+      ADMIN_PHONES: ${ADMIN_PHONES:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      APP_RELEASE: ${APP_RELEASE:-}
+      E2E_SECRET: ${E2E_SECRET:-}
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+      # Photos and voice notes. Without a bucket, uploads answer 503.
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-auto}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+    logging: *logging
+
+  bhubezi-mongo:
+    # The version CI tests. If Atlas runs a newer major version, set MONGO_IMAGE to match before the first start.
+    image: ${MONGO_IMAGE:-mongo:7}
+    restart: unless-stopped
+    # Leaves room for the API, Dokploy and builds on a 4 GB server.
+    command: ["--wiredTigerCacheSizeGB", "${MONGO_CACHE_GB:-1}"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: bhubezi
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?set MONGO_PASSWORD}
+    volumes:
+      - bhubezi-mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+    logging: *logging
+
+volumes:
+  bhubezi-mongo-data:

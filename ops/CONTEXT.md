@@ -17,10 +17,16 @@ the ops scripts, the design baseline and the learnings log:
     recent learnings, for a retro or the weekly review.
   - `residuals.py [--max-open N]`: which of the five residual launch risks are still
     open, judged from code and `docs/decisions.md` (the `residual-check` skill).
+  - `stack_check.py <url>`: any deployment against `vercel.json`: routes, headers,
+    compression and the 304. Read-only. CI runs it on the Docker stack.
   - `bhubezi_ops.py`: shared helpers (GitHub REST via `gh api`, Vercel, Sentry).
 - `design-baseline/`: one mask per protected screen of the pixels accepted to differ
   from the original, and `accepted.json` with the reasons. Changing them needs the
   owner's approval.
+- `dokploy/`: the Docker stack for running outside Vercel (not production yet). Change a
+  header or route in `vercel.json` and `dokploy/nginx.conf` together, or CI's **docker** job
+  fails. A new API variable must also be listed in `dokploy/docker-compose.yml`. The guide
+  is `docs/dokploy-migration.md`.
 - `learnings.md`: dated lessons (what broke, why, the rule, where the rule lives). The
   `retro` skill adds to it.
 
@@ -34,7 +40,7 @@ The files it covers sit where their tools expect them:
   the deployment.
 - `.github/workflows/ci.yml`: the **backend** job runs ruff, then pytest against a Mongo 7
   service, then pip-audit. The **frontend** job runs npm ci, typecheck, lint, build and
-  npm audit.
+  npm audit. The **docker** job builds and starts `ops/dokploy` and runs `stack_check.py`.
 
 ## Environments
 

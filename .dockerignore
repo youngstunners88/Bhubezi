@@ -1,0 +1,12 @@
+# Only what the two images in ops/dokploy/ need. Secrets and local state never enter a build.
+*
+!requirements.txt
+!backend/main.py
+!backend/bhubezi_api
+!frontend
+!ops/dokploy
+frontend/node_modules
+frontend/dist
+frontend/e2e
+**/__pycache__
+**/.env*

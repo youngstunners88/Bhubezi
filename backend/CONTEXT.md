@@ -27,6 +27,8 @@ package is `bhubezi_api/`. `main.py` exports `app`, and Vercel loads it through
   `images` collection, read and delete only). Without the token uploads answer 503.
   Never write media bytes to MongoDB: `residuals.py` fails on `Binary(` or a write to
   `db.images`. Tests get a fake Blob through the autouse `blob` fixture in conftest.
+  Outside Vercel, `S3_BUCKET` (with the other `S3_*` variables) selects `S3MediaStore`
+  (Cloudflare R2) instead; `blob_to_s3.py` copies Blob into it once, at the move.
 - `media_migration.py`: moves legacy media to Blob in small verified batches from
   `/api/health`; `MEDIA_MIGRATION` is `dry-run` (default), `copy` or `purge`.
 - `identity.py`: the identity channel (recovery codes now, SMS later behind the same

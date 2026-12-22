@@ -4,6 +4,8 @@ Every upload goes through `get_media().put(...)`, every view through the existin
 routes (which serve bytes or redirect to `url(...)`), and every erasure through
 `delete(...)`. The adapter is chosen from the environment:
 
+- `S3_BUCKET` set: `LayeredMediaStore` over `S3MediaStore` (Cloudflare R2 or any other
+  S3-compatible store), for running outside Vercel. It wins over a Blob token.
 - `BLOB_READ_WRITE_TOKEN` set: `LayeredMediaStore`: new media goes to `BlobMediaStore`
   (Vercel Blob, through its REST API); media from before the switch-over is still read
   from the legacy `images` collection until `media_migration` has copied it.
@@ -26,6 +28,9 @@ authorised API route.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -33,7 +38,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Protocol
 
 from .db import get_db
@@ -238,6 +243,124 @@ class BlobMediaStore:
         await get_db().media.delete_many({"_id": {"$in": list(keys)}})
 
 
+# ---------------------------------------------------------------------------- S3 (Cloudflare R2)
+
+
+def sign_v4(
+    method: str, url: str, headers: dict[str, str], body: bytes, *, region: str, key_id: str, secret: str, now: datetime
+) -> dict[str, str]:
+    """AWS Signature Version 4 for S3: `headers` plus the ones that sign the request."""
+    parts = urllib.parse.urlsplit(url)
+    stamp = now.strftime("%Y%m%dT%H%M%SZ")
+    digest = hashlib.sha256(body).hexdigest()
+    signed = {name.lower(): value.strip() for name, value in headers.items()}
+    signed |= {"host": parts.netloc, "x-amz-content-sha256": digest, "x-amz-date": stamp}
+    names = ";".join(sorted(signed))
+    canonical = "\n".join(
+        [method, parts.path or "/", parts.query, *(f"{name}:{signed[name]}" for name in sorted(signed)), "", names, digest]
+    )
+    scope = f"{stamp[:8]}/{region}/s3/aws4_request"
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", stamp, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    key = f"AWS4{secret}".encode()
+    for part in (stamp[:8], region, "s3", "aws4_request"):
+        key = hmac.new(key, part.encode(), hashlib.sha256).digest()
+    signature = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
+    signed["authorization"] = f"AWS4-HMAC-SHA256 Credential={key_id}/{scope}, SignedHeaders={names}, Signature={signature}"
+    return signed
+
+
+class S3MediaStore:
+    """A private bucket on Cloudflare R2, or any other S3-compatible store.
+
+    The same contract as `BlobMediaStore`: metadata in the `media` collection, bytes only
+    in the bucket. The bucket has no public address, so the API streams every item after
+    its own checks. The keys are never logged.
+    """
+
+    public = False
+
+    def __init__(self, endpoint: str, bucket: str, key_id: str, secret: str, *, region: str = "auto", opener=None) -> None:
+        if not (endpoint and bucket and key_id and secret):
+            raise ValueError("S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must all be set")
+        self._base = f"{endpoint.rstrip('/')}/{bucket}"
+        self._region, self._key_id, self._secret = region, key_id, secret
+        self._open = opener or urllib.request.urlopen
+
+    def _request(self, method: str, key: str, body: bytes = b"", content_type: str | None = None) -> bytes:
+        url = f"{self._base}/{blob_pathname(key)}"
+        headers = sign_v4(
+            method,
+            url,
+            {"content-type": content_type} if content_type else {},
+            body,
+            region=self._region,
+            key_id=self._key_id,
+            secret=self._secret,
+            now=datetime.now(UTC),
+        )
+        request = urllib.request.Request(url, data=body if method == "PUT" else None, method=method, headers=headers)
+        try:
+            with self._open(request, timeout=BLOB_TIMEOUT_S) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404 and method != "PUT":  # on a PUT it means there is no such bucket
+                raise FileNotFoundError(key) from None
+            raise MediaUnavailable(f"S3 answered {exc.code}") from None
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise MediaUnavailable("S3 is unreachable") from exc
+
+    async def write_bytes(self, key: str, data: bytes, content_type: str) -> None:
+        await asyncio.to_thread(self._request, "PUT", key, data, content_type)
+
+    async def read_bytes(self, key: str) -> bytes | None:
+        try:
+            return await asyncio.to_thread(self._request, "GET", key)
+        except FileNotFoundError:
+            return None
+
+    async def put(self, key: str, data: bytes, content_type: str, *, private: bool = False) -> None:
+        await self.write_bytes(key, data, content_type)
+        record = {
+            "store": "s3",
+            "pathname": blob_pathname(key),
+            "access": "private",
+            "private": private,
+            "content_type": content_type,
+            "size": len(data),
+            "updated_at": utcnow(),
+        }
+        await get_db().media.update_one({"_id": key}, {"$set": record}, upsert=True)
+
+    async def get(self, key: str) -> StoredMedia | None:
+        meta = await get_db().media.find_one({"_id": key})
+        if meta is None or "content_type" not in meta:
+            return None
+        data = await self.read_bytes(key)
+        return None if data is None else StoredMedia(meta["content_type"], data, meta.get("updated_at"))
+
+    async def url(self, key: str, ttl_s: int = 3600) -> str | None:
+        return None  # always streamed by the API
+
+    async def delete(self, keys: list[str]) -> None:
+        if not keys:
+            return
+        metas = await get_db().media.find({"_id": {"$in": list(keys)}}, {"_id": 1}).to_list(len(keys))
+        for meta in metas:
+            with contextlib.suppress(FileNotFoundError):
+                await asyncio.to_thread(self._request, "DELETE", meta["_id"])
+            # One by one: if the store fails half-way, what is left is still on record.
+            await get_db().media.delete_one({"_id": meta["_id"]})
+
+
+def s3_from_env() -> S3MediaStore | None:
+    """The S3 store the environment describes, or None when `S3_BUCKET` is not set."""
+    env = {name: os.environ.get(name, "").strip() for name in ("S3_ENDPOINT", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY")}
+    if not env["S3_BUCKET"]:
+        return None
+    region = os.environ.get("S3_REGION", "").strip() or "auto"
+    return S3MediaStore(env["S3_ENDPOINT"], env["S3_BUCKET"], env["S3_ACCESS_KEY_ID"], env["S3_SECRET_ACCESS_KEY"], region=region)
+
+
 # ---------------------------------------------------------------------------- layered
 
 
@@ -281,6 +404,9 @@ def get_media() -> MediaStore:
     if _override is not None:
         return _override
     global _dev_memory
+    s3 = s3_from_env()
+    if s3 is not None:
+        return LayeredMediaStore(s3, LegacyMongoMedia())
     token = os.environ.get("BLOB_READ_WRITE_TOKEN", "").strip()
     if token:
         access = os.environ.get("BLOB_ACCESS", "private").strip() or "private"

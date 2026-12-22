@@ -12,6 +12,7 @@ each workspace's own `CONTEXT.md`, not here.
 | `../memory/PRD.md` | Product requirements: roles, features and what's built | Current |
 | `../ops/learnings.md` | Lessons: what broke, why, and the rule that prevents it | Add a dated entry per lesson (`retro` skill) |
 | `decisions.md` | Owner decisions: question, options, ceiling, answer and the test that enforces it | Only the owner moves an entry to `decided` (`owner-gate` skill) |
+| `dokploy-migration.md` | How to run Bhubezi on a server with Dokploy, and how to move production there | Current until the move is done |
 | `prompts/` | Prompts for the next session on a large job, for example `launch-hygiene.md` | Replace when the job is done |
 | `domain/sa-taxi-context.md` | The minibus-taxi industry, ranks, routes and local terms | Reference |
 | `history/vercel-launch-handoff.md` | The brief for the Vercel launch (done) | As written |
