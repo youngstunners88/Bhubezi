@@ -1,0 +1,5 @@
+# Only for CI and trying the stack on your own machine: opens the app on http://127.0.0.1:8080.
+# Dokploy never uses this file; there, Traefik reaches the container without an open port.
+services:
+  bhubezi-web:
+    ports: ["127.0.0.1:8080:8080"]

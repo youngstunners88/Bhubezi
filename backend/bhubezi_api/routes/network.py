@@ -156,7 +156,8 @@ async def read_snapshot(request: Request, user: dict | None = Depends(get_option
     body = json.dumps(jsonable_encoder(snapshot, by_alias=True), separators=(",", ":"), ensure_ascii=False)
     etag = '"' + hashlib.blake2b(body.encode("utf-8"), digest_size=16).hexdigest() + '"'
     headers = {"ETag": etag, "Vary": "Authorization", "Cache-Control": "no-store"}
-    if request.headers.get("if-none-match") == etag:
+    # A proxy that compresses replies (nginx) marks the ETag weak: W/"...". It still matches.
+    if (request.headers.get("if-none-match") or "").removeprefix("W/") == etag:
         # Nothing changed since the last poll: an empty reply saves mobile data.
         return Response(status_code=304, headers=headers)
     return Response(content=body, media_type="application/json", headers=headers)

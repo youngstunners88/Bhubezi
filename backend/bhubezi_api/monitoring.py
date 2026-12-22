@@ -20,7 +20,7 @@ def init_monitoring() -> bool:
     sentry_sdk.init(
         dsn=dsn,
         environment=os.environ.get("VERCEL_ENV") or os.environ.get("APP_ENV") or "development",
-        release=os.environ.get("VERCEL_GIT_COMMIT_SHA") or __version__,
+        release=os.environ.get("VERCEL_GIT_COMMIT_SHA") or os.environ.get("APP_RELEASE") or __version__,
         traces_sample_rate=0.0,  # errors only: no performance tracing cost
         data_collection={
             "user_info": False,

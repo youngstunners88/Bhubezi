@@ -1,0 +1,2 @@
+# Only the Docker image needs a web server; Vercel brings its own. Same pin as backend/requirements-dev.txt.
+uvicorn==0.56.0

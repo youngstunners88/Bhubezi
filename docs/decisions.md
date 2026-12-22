@@ -80,3 +80,12 @@ Options: (a) delete them through the same erasure code as `DELETE /api/auth/me`,
 Recommended: (a).
 Ceiling: Vercel Hobby cron jobs run at most once a day (vercel.com/docs/cron-jobs/usage-and-pricing, 10 Dec 2026), so the sweeper runs lazily from register and /api/health instead, at most every 10 minutes, 20 accounts at a time.
 Enforced by: backend/tests/test_testaccounts.py::test_sweeper_erases_expired_test_accounts_but_never_unmarked_ones, backend/tests/test_testaccounts.py::test_legacy_journey_leftovers_are_erased_only_before_the_cutoff, backend/tests/test_testaccounts.py::test_health_reports_stale_test_accounts, backend/tests/test_erasure.py::test_erase_user_leaves_nothing_in_any_collection
+
+## hosting
+
+Status: open
+Question: Should production move from Vercel to a server run with Dokploy?
+Options: (a) Dokploy on a Johannesburg server, with MongoDB on it and media and backups in Cloudflare R2; (b) stay on Vercel; (c) rebuild on Caffeine AI, whose backends are written in Motoko.
+Recommended: (a). It runs the existing code, keeps the main copy of the data in South Africa and costs a fixed amount. The price is patching and backups that someone has to own, and one point of failure. (c) means rewriting the API. The code for (a) is ready in `ops/dokploy`; the steps are in `docs/dokploy-migration.md`.
+Ceiling: read 22 Dec 2026, re-check on the day. A 2 vCPU, 4 GB server: about R252 a month at xneelo with 30 GB disk (worked out from growthpulsemedia.co.za, Nov 2026), R419 at Domains.co.za with 100 GB. Self-hosted Dokploy is free. R2 includes 10 GB, 1 million writes and 10 million reads a month (developers.cloudflare.com/r2/pricing). Vercel Hobby is for non-commercial use only.
+Needs the owner: the server and domain (spend), a Cloudflare account, copying production data, and the new wording of the privacy notice.

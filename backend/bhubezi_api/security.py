@@ -6,6 +6,7 @@ import base64
 import binascii
 import hashlib
 import logging
+import os
 import re
 import threading
 import time
@@ -104,6 +105,14 @@ _bearer = HTTPBearer(auto_error=False)
 
 
 def client_ip(request: Request) -> str:
+    """The caller's address, for rate limits. By default the first X-Forwarded-For entry,
+    which Vercel and Traefik both overwrite. Behind a proxy that only appends to it (such
+    as Cloudflare), set CLIENT_IP_HEADER to the header that proxy always overwrites, and
+    make sure nothing can reach the server except through that proxy."""
+    trusted = os.environ.get("CLIENT_IP_HEADER", "").strip()
+    if trusted:
+        value = request.headers.get(trusted, "").strip()
+        return value or (request.client.host if request.client else "unknown")
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         return forwarded.split(",")[0].strip()

@@ -21,6 +21,30 @@ Format:
 
 ---
 
+## 2026-12-22: Running the stack outside Vercel
+
+Found by running the Docker stack behind Traefik with a real S3 server; unit tests alone
+had passed.
+
+### A slow first health check takes the site down on every deploy
+
+- **Broke:** for about 30 s after a deploy every page answered 404.
+- **Why:** Traefik sends no traffic to a container until its first health check passes, and
+  Docker waits one whole interval (30 s) before running it.
+- **Rule:** health checks set `--start-period` and `--start-interval` (1–2 s).
+- **Lives in:** `ops/dokploy/web.Dockerfile`, `ops/dokploy/api.Dockerfile`.
+- **Source:** the local run for the Dokploy PR.
+
+### A missing bucket looked like a missing file
+
+- **Broke:** an upload answered 500 when the bucket did not exist.
+- **Why:** S3 answers 404 to a PUT when there is no such bucket, and every 404 was read as
+  "no such item".
+- **Rule:** a 404 means "no such item" only when reading or deleting; on a write it is an
+  unavailable store (503).
+- **Lives in:** `backend/tests/test_media_s3.py::test_a_missing_bucket_is_a_clean_503`.
+- **Source:** the local run for the Dokploy PR.
+
 ## 2026-12-11: Launch hygiene (R1–R5), what broke on the way
 
 One lesson per residual, from PRs #7, #8 and #9.
